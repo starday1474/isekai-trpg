@@ -1,7 +1,7 @@
 HTMLAnchorElement.prototype.click=function(){};window.confirm=()=>true;window.prompt=(m,d)=>d||"";const R=[],E=[];window.addEventListener("error",e=>E.push("ERR "+e.message));const oce=console.error;console.error=(...a)=>{E.push("CE "+a.join(" "));oce(...a)};
 const ok=(c,m)=>R.push((c?"PASS ":"FAIL ")+m);
 function click(act,ds){const b=[...document.querySelectorAll(`[data-act="${act}"]`)].find(x=>!ds||Object.entries(ds).every(([k,v])=>x.dataset[k]==String(v)));if(b&&!b.disabled){b.click();return true}return false}
-setTimeout(()=>{try{localStorage.clear();S=null;render();
+setTimeout(()=>{try{setRng(seeded(4242));localStorage.clear();S=null;render();
  click("pickN",{n:1});$("newName").value="탄약";click("newCamp");
  click("wzNext");for(const k of[1,2,3,4,5]){click("wzRoll",{k});click("wzNext")}UI.wz.name="세라";if(UI.wz.built)UI.wz.built.name="세라";click("wzFinish");click("opening");
  const P=S.pcs[0];

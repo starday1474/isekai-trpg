@@ -24,7 +24,8 @@ styles/app.css      스타일
 dev.html            개발용 페이지 (모듈을 그대로 불러옴)
 index.html          배포용 단일 파일 (자동 생성 — 직접 고치지 마세요)
 tools/build.js      번들러 (의존성 없음)
-tests/              헤드리스 Chrome 테스트
+tests/              헤드리스 Chrome 테스트 (tests/unit/: node 단위·fuzz 테스트)
+config/             규칙 수치(rules.js)·기본 설정(settings.js)
 ```
 
 규칙:
@@ -39,6 +40,7 @@ tests/              헤드리스 Chrome 테스트
 
 ```
 node tools/build.js      # index.html 다시 만들기 (Node.js만 필요)
+node --test 'tests/unit/*.test.mjs'   # 엔진 단위·fuzz 테스트 (브라우저 불필요, 1초 이내)
 bash tests/run.sh        # 테스트 (google-chrome 필요)
 ```
 

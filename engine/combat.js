@@ -11,6 +11,7 @@ import {advance, realmOf} from "./world.js";
 import {hooks} from "../state/hooks.js";
 import {log, logs} from "../state/log.js";
 import {S, commit, saveNow, snap} from "../state/store.js";
+import {COMBAT, SPEED} from "../config/rules.js";
 
 /* ================= COMBAT ================= */
 export function makeFoe(tier,name,o={}){const T=TIERS[tier]||TIERS.하급;const h=rollExpr(T.hp),s=rollExpr(T.spd);let hp=h.sum;if(o.boss)hp*=2;
@@ -27,9 +28,11 @@ export function npcToFoe(n){const num=s=>{const m=String(s||"").match(/\d+/);ret
 const canCounter=e=>e.kind==="pc"?!e.dead:!!e.canCounter;
 export const curActor=()=>{const C=S.combat;if(!C)return null;const o=C.order[C.cur];return o?byId(o.id):null};
 export const side=e=>e.kind==="pc"?"pc":"foe";
-function extraActs(e,P){const opp=P.filter(x=>side(x)!==side(e)&&x.hp>0);const f=Math.max(0,...opp.map(speedOf));if(!f)return 0;const r=speedOf(e)/f;const th=(e.kind==="pc"&&e.stats.속도>=15)?[1.5,2.5,3.5]:[2,3,4];return r>=th[2]?3:r>=th[1]?2:r>=th[0]?1:0}
+/** 속도 비교로 얻는 추가 행동 수 (rules_core.md 9장). 상대편 중 가장 빠른 쪽과 비교, 질풍은 기준이 낮다. 최대 SPEED.maxExtra. */
+export function extraActsFor(mySpeed,fastestOpp,gale){if(!fastestOpp)return 0;const r=mySpeed/fastestOpp;const th=gale?SPEED.galeRatios:SPEED.ratios;let n=0;th.forEach((t,i)=>{if(r>=t)n=i+1});return Math.min(SPEED.maxExtra,n)}
+function extraActs(e,P){const opp=P.filter(x=>side(x)!==side(e)&&x.hp>0);const f=Math.max(0,...opp.map(speedOf));return extraActsFor(speedOf(e),f,e.kind==="pc"&&e.stats.속도>=SPEED.galeStat)}
 export function startCombat(pcIds,foes){const P=[...pcIds.map(byId).filter(Boolean),...foes];S.foes=foes;
-  const rows=P.map(e=>({id:e.id,s:speedOf(e),fast:e.kind==="pc"&&e.stats.속도>=5&&e.stats.속도<10?0:1,tb:d(20)}));
+  const rows=P.map(e=>({id:e.id,s:speedOf(e),fast:e.kind==="pc"&&e.stats.속도>=SPEED.firstStat[0]&&e.stats.속도<SPEED.firstStat[1]?0:1/* 선수 */,tb:d(20)}));
   rows.sort((a,b)=>b.s-a.s||a.fast-b.fast||a.tb-b.tb);
   const dup=new Set(rows.filter(x=>rows.some(y=>y!==x&&y.s===x.s)).map(x=>x.id));
   S.combat={round:1,order:rows.map(r=>({id:r.id,s:r.s,tb:dup.has(r.id)?r.tb:null})),cur:0,startT:S.t,pcs:pcIds,counter:null,defeated:[]};
@@ -71,10 +74,10 @@ export function applyDamage(D,dmg,physical=true){let red=physical?physRed(D):0;l
   D.hp=Math.max(0,D.hp-v);let note="";if(has(D,"기절")){rmCond(D,"기절");note+=" · 기절에서 깸"}if(has(D,"매혹"))note+=" · 매혹 저항 다시 굴림";
   if(D.hp===0&&!has(D,"빈사")){note+=" · "+dropTo0(D);if(D.kind==="foe"&&S.combat&&!S.combat.defeated.includes(D.id))S.combat.defeated.push(D.id)}
   return{v,note,red}}
-function rollDamage(A,ai,D,crit,manual,extraDie){const mv=parseInt(manual,10);let r;if(mv>=0&&String(manual).trim()!==""){r={rolls:[mv],sum:mv,flat:0,expr:"실물"}}else r=rollExpr(ai.die,crit?2:1,extraDie||0);
+function rollDamage(A,ai,D,crit,manual,extraDie){const mv=parseInt(manual,10);let r;if(mv>=0&&String(manual).trim()!==""){r={rolls:[mv],sum:mv,flat:0,expr:"실물"}}else r=rollExpr(ai.die,crit?COMBAT.critDiceMult:1,extraDie||0);
   let raw=r.sum+(ai.mod||0);let fire="";if(realmOf(S.region)==="마계"&&/화염|불/.test(ai.name)){const f=d(6);raw+=f;fire=` +마계 화염 1D6[${f}]`}
   if(A.kind==="pc"&&A.rage&&ai.type!=="spell"&&ai.type!=="ranged"){const rb=A.lv>=16?4:A.lv>=9?3:2;raw+=rb;fire+=` +격노 ${rb}`}
-  if(ai.bonusDie){const b=rollExpr(ai.bonusDie);raw+=b.sum;fire+=` +${ai.bonusLbl} ${diceTxt(b)}`}
+  if(ai.bonusDie){const b=rollExpr(ai.bonusDie,crit?COMBAT.critDiceMult:1);/* rules_core 10장: 치명타는 추가 주사위도 2배 */raw+=b.sum;fire+=` +${ai.bonusLbl} ${diceTxt(b)}`}
   const dr=ai.type==="spell"?0:drOf(D);const pre=Math.max(1,raw-dr);const res=applyDamage(D,pre,ai.type!=="spell");
   return{txt:`피해 ${r.expr==="실물"?"실물 "+mv:diceTxt(r)}${crit?" (치명 2배)":""}${ai.mod?sg(ai.mod):""}${fire}${dr?` −감소${dr}`:""}${res.red?` −몸${res.red}`:""} = ${res.v}`,dmg:res.v,note:res.note}}
 function injury(D){const r=d(6);let t;if(r<=2){addCond(D,"출혈");t="출혈"}else if(r<=4){addCond(D,"골절");t="골절"}else if(r===5){t="흉터 (외모 특징 추가)";if(D.kind==="pc")D.look=(D.look||"")+" · 전투 흉터"}else{if(D.kind==="pc"){const s=rs();D.stats[s]=Math.max(1,D.stats[s]-1);t=`영구 손상: ${s} −1`}else t="영구 손상"}return`중상표 1D6[${r}] ${t}`}
@@ -88,14 +91,14 @@ function attackOnce(A,ai,D,opt){const aParts=[...ai.parts];if(opt.aMod)aParts.pu
     return{line:`${head} ${ja.fumble?"💀 대실패":"❌ 빗나감"}`,fumble:ja.fumble}}
   const ep=evaParts(D);const dParts=[...ep.parts];if(opt.dMod)dParts.push({l:"보정",v:opt.dMod,kind:"adj"});if(D.throwFail){dParts.push({l:"몸 던지기 실패",v:-2,kind:"adj"});D.throwFail=false}
   if(D.kind==="pc")autoMods(D,"민첩","회피",{}).forEach(m=>m.on&&dParts.push(m));
-  const dT=target(ep.base,dParts);const dAdv=(opt.dAdv||0)+(D.disEva?-1:0)+(D.advNext?1:0);D.disEva=false;
-  const tA=aT.t,tB=Math.max(1,dT.t-aT.ov);const b=withL("회피"+K,()=>d20(Math.sign(dAdv),opt.manD));const o=opposed({r:a.r,t:tA},{r:b.r,t:tB});
+  const dT=target(ep.base,dParts);const dAdv=(opt.dAdv||0)+(D.disEva?-1:0);/* 완벽 회피의 유리는 "다음 행동"에만 (회피는 행동 아님) */D.disEva=false;
+  /* 압도는 양쪽 모두 상대 목표값을 낮춘다 (rules_core 3·6장) */const tA=Math.max(1,aT.t-dT.ov),tB=Math.max(1,dT.t-aT.ov);const b=withL("회피"+K,()=>d20(Math.sign(dAdv),opt.manD));const o=opposed({r:a.r,t:tA},{r:b.r,t:tB});
   const line0=`${head} ${o.ja.ic} vs ${D.name} 회피 ${showR(b)}/${tB} ${o.jb.ic}`;
   if(o.win==="a"){const dm=withL("피해"+K,()=>rollDamage(A,ai,D,false,opt.manDmg));return{line:`${line0} → 명중 (${o.why}) · ${dm.txt} → ${D.name} HP ${D.hp}/${D.hpMax}${dm.note}${countSuccess(A,ai.skill)}`,hit:true,dmg:dm.dmg}}
   let line=`${line0} → 빗나감 (${o.why})${o.jb.crit?" · 완벽 회피 (다음 행동 유리)":""}${o.jb.fumble?" · 회피 대실패 (다음 회피 불리)":""}${o.ja.fumble?" · 💀 공격 대실패":""}`;
   if(o.jb.crit)D.advNext=true;if(o.jb.fumble)D.disEva=true;if(o.jb.ok)line+=countSuccess(D,"회피");
-  const melee=ai.type==="melee"||ai.type==="finesse";const zan=D.kind==="pc"&&D.stats.민첩>=15&&ai.type==="ranged";
-  if(!opt.counter&&(melee||zan)&&o.jb.ok&&canCounter(D)&&D.hp>0&&!helpless(D))return{line:line+` · 🔄 반격 기회! ${A.name}의 차례가 끝난다`,counter:true,cAdv:o.jb.crit||zan};
+  const melee=ai.type==="melee"||ai.type==="finesse";/* 잔상(민첩 15, 항상): 모든 반격 유리 + 원거리도 반격 가능 (skills.md 4장) */const zan=hasSS(D,"잔상");
+  if(!opt.counter&&(melee||(zan&&ai.type==="ranged"))&&o.jb.ok&&canCounter(D)&&D.hp>0&&!helpless(D))return{line:line+` · 🔄 반격 기회! ${A.name}의 차례가 끝난다`,counter:true,cAdv:o.jb.crit||zan};
   return{line,fumble:o.ja.fumble}}
 export function doAttack(aid,wi,did,opt={}){const A=byId(aid),D=byId(did);if(!A||!D)return;const ammo=A.kind==="pc"?ammoFor(A.weapons[wi]||A.weapons[0]):null;let stk=null;
   if(ammo){stk=ammoStack(A,ammo);if(!stk||stk.q<=0){hooks.toast(`${A.name}: ${ammo}이(가) 없어 ${(A.weapons[wi]||A.weapons[0]).n}을(를) 쏠 수 없습니다. 다른 무기를 고르거나 ${ammo}을(를) 구하세요.`,4000);return}}

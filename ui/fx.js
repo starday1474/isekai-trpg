@@ -7,6 +7,7 @@ import {ACT} from "./actions.js";
 import {esc} from "./dom.js";
 import {render, setRenderHook} from "./render.js";
 import {setWizardHook} from "./wizard.js";
+import {SETTINGS} from "../config/settings.js";
 
 /* ================= GACHA ROLL POPUP (display only; never changes values) ================= */
 const FX={on:true,busy:null};
@@ -84,7 +85,7 @@ function fxPlay(k){const W=UI.wz;if(!W||!W["r"+k]||!FX.on)return;fxClose();
 
 /* side effects (listeners / ACT extensions) run from app.js in a fixed order */
 export function installFx(){
-try{FX.on=localStorage.getItem("trpg.fx")==="on"}catch(e){}
+FX.on=SETTINGS.gachaFx;try{const v=localStorage.getItem("trpg.fx");if(v)FX.on=v==="on"}catch(e){}
 {const _orig=ACT.wzRoll;ACT.wzRoll=(d,b)=>{fxClose();FX.pending=1;try{_orig(d,b)}finally{FX.pending=0}fxPlay(+d.k)};
  ACT.fxToggle=()=>{FX.on=!FX.on;try{localStorage.setItem("trpg.fx",FX.on?"on":"off")}catch(e){}render()};
  setWizardHook(_rw=>{const h=_rw();const s=UI.wz&&UI.wz.step;if(!(s>=1&&s<=5))return h;

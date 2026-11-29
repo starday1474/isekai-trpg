@@ -2,7 +2,7 @@ function manual(act,ds,vals){const b=[...document.querySelectorAll(`[data-act="m
 HTMLAnchorElement.prototype.click=function(){};window.confirm=()=>true;window.prompt=(m,d)=>d||"";const R=[],E=[];window.addEventListener("error",e=>E.push("ERR "+e.message));const oce=console.error;console.error=(...a)=>{E.push("CE "+a.join(" "));oce(...a)};
 const ok=(c,m)=>R.push((c?"PASS ":"FAIL ")+m);
 function click(act,ds){const b=[...document.querySelectorAll(`[data-act="${act}"]`)].find(x=>!ds||Object.entries(ds).every(([k,v])=>x.dataset[k]==String(v)));if(b&&!b.disabled){b.click();return true}return false}
-setTimeout(()=>{try{localStorage.clear();S=null;render();
+setTimeout(()=>{try{setRng(seeded(20261129));localStorage.clear();S=null;render();
  ok(isGM(),"title screen is GM view by default");ok(!FX.on,"gacha popup off by default");
  click("pickN",{n:1});$("newName").value="주사위";click("newCamp");ok(isGM()&&!document.querySelector('[data-act=gmToggle]'),"GM view default, no player-view toggle");
  click("wzNext");click("wzRoll",{k:1});click("wzNext");
@@ -17,7 +17,7 @@ setTimeout(()=>{try{localStorage.clear();S=null;render();
  click("check",{id:P.id});document.querySelector('[data-act=manDice][data-for=ckRoll]').click();const w=$("dicewin");w.querySelector("[data-di]").value="25";w.querySelector("[data-dw=ok]").click();ok(!w.hidden&&!$("dwErr").hidden,"range validation 25 rejected: "+$("dwErr").textContent);w.querySelector("[data-dw=x]").click();click("closeModal");
  // combat
  click("combatModal");CM.groups=[{name:"고블린",tier:"하급",n:1,boss:false,hidden:false,trait:""}];click("cmGo");const F=S.foes[0];F.hp=F.hpMax=999;
- let g=0;while(curActor().kind!=="pc"&&g++<5){const D=foeTgt();ok(!!$("foeTgtSel"),"enemy turn shows prepared target select");const n0=S.log.length;ok(manual("foeGo",{m:"roll"},[20]),"enemy turn evasion entered");ok(S.log.slice(n0).some(l=>/회피 \[20\]\(실물\)/.test(l.txt)),"evasion uses entered 20");click("closeModal");if(S.combat.counter)click("counterNo");if(curActor().kind==="foe")click("nextTurn")}
+ let g=0;while(curActor().kind!=="pc"&&g++<5){const D=foeTgt();ok(!!$("foeTgtSel"),"enemy turn shows prepared target select");const n0=S.log.length;/* 원인: 적 공격이 1(대성공)이면 회피를 굴리지 않아 입력한 20이 안 쓰였다. 공격 눈을 10으로 고정 */const oR=setRng(()=>0.475);ok(manual("foeGo",{m:"roll"},[20]),"enemy turn evasion entered");setRng(oR);ok(S.log.slice(n0).some(l=>/회피 \[20\]\(실물\)/.test(l.txt)),"evasion uses entered 20");click("closeModal");if(S.combat.counter)click("counterNo");if(curActor().kind==="foe")click("nextTurn")}
  if(curActor().kind==="pc"){click("atkModal");ok(!$("amMA"),"no inline boxes in attack modal");const n0=S.log.length;ok(manual("atkGo",null,[1]),"attack manual");ok(S.log.slice(n0).some(l=>/\[1\]\(실물\)/.test(l.txt)),"attack uses entered 1: "+S.log.slice(n0).map(l=>l.txt).join(" / ").slice(0,200));click("closeModal")}
  // loot
  S.lootPrompt="하급";render();const n1=S.log.length;ok(manual("lootRoll",null,[1]),"loot manual");ok(S.log.slice(n1).some(l=>/1D100\[1\]/.test(l.txt)),"loot uses entered 1");

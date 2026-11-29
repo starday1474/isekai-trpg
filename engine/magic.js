@@ -9,6 +9,7 @@ import {realmOf} from "./world.js";
 import {hooks} from "../state/hooks.js";
 import {logs} from "../state/log.js";
 import {S, saveNow, snap} from "../state/store.js";
+import {MAGIC} from "../config/rules.js";
 
 /* ================= SPELLS ================= */
 export function spellData(name){for(const fam in SPELLS)for(const g in SPELLS[fam])for(const s of SPELLS[fam][g]){const p=s.split("|");if(p[0]===name)return{name:p[0],type:p[1],dice:p[2],cond:p[3],desc:p[4],grade:+g,fam}}return null}
@@ -24,7 +25,7 @@ export function castSpell(cid,name,tids,opt={}){const A=byId(cid);const sp=spell
   if(!freeCast&&sp.type!=="공격"&&sp.type!=="범위"&&sp.type!=="상태"){x=withL("시전",()=>d20(opt.adv,opt.man));j=judge(x.r,T.t)}
   if(sp.type==="공격"||sp.type==="범위"||sp.type==="상태"){x=withL("시전",()=>d20(opt.adv,opt.man));j=judge(x.r,T.t)}
   L.push(`✨ ${A.name} ${sp.name} (${sp.grade?sp.grade+"등급":"소마법"}·${sp.type}) ${x?`${showR(x)}/${fmtT(T)} ${j.ic} ${j.label}`:"판정 없음"}\n   ${ft}`);
-  let manaUse=cost;if(x){if(j.crit)manaUse=0;else if(!j.ok&&!j.fumble)manaUse=Math.ceil(cost/2)}
+  let manaUse=cost;if(x){if(j.crit)manaUse=MAGIC.critCost(cost);else if(!j.ok&&!j.fumble)manaUse=MAGIC.failCost(cost)}/* rules_core 11장 */
   const extra=j.crit&&sp.dice?1:0;
   const dmgRoll=()=>{const r=withL("효과",()=>rollExpr(dice,1,extra));let s=r.sum;let fire="";if(realmOf(S.region)==="마계"&&/화염|불|작열/.test(sp.name)){const f=d(6);s+=f;fire=` +화염 1D6[${f}]`}return{r,s,txt:diceTxt(r)+fire}};
   if(sp.type==="공격"){for(const D of targets){if(helpless(D)){if(j.ok){const dm=dmgRoll();const res=applyDamage(D,dm.s,false);L.push(`   → ${D.name} (회피 없음) 피해 ${dm.txt} = ${res.v} · HP ${D.hp}/${D.hpMax}${res.note}`)}continue}
@@ -39,7 +40,7 @@ export function castSpell(cid,name,tids,opt={}){const A=byId(cid);const sp=spell
   else if(sp.type==="치유"&&j.ok){for(const D of targets){const r=withL("효과",()=>rollExpr(dice,1,extra));const b=D.hp;D.hp=Math.min(D.hpMax,D.hp+Math.max(1,r.sum));let n="";if(has(D,"빈사")){rmCond(D,"빈사");if(D.hp<1)D.hp=1;n=" · 빈사에서 깨어남"}if(sp.grade>=2&&rmCond(D,"골절"))n+=" · 골절 치료";L.push(`   → ${D.name} 회복 ${diceTxt(r)} · HP ${b}→${D.hp}/${D.hpMax}${n}`)}}
   else if(j.ok){for(const D of targets){let n="";if(sp.cond)n=addCond(D,sp.cond);if(/저주 하나를 푼다/.test(sp.desc)&&rmCond(D,"저주"))n="저주 해제";if(/중독/.test(sp.desc)&&sp.name==="회복"){rmCond(D,"중독")||rmCond(D,"골절");n="중독·골절 하나 해제"}if(/HP 1로|안정/.test(sp.desc)&&has(D,"빈사")){rmCond(D,"빈사");D.hp=Math.max(1,D.hp);n="빈사에서 HP 1로"}L.push(`   → ${D.name}: ${sp.desc}${n?" · "+n:""}`)}if(!targets.length)L.push(`   효과: ${sp.desc}`)}
   if(j.crit&&x)L.push("   🌟 시전 대성공: 마나를 쓰지 않음, 피해 주사위 1개 추가 (또는 GM이 지속 2배로)");
-  if(j.fumble){manaUse=cost;L.push("   💀 시전 대실패: 마나를 모두 씀");if(sp.grade===5&&sp.dice){const r=rollExpr(sp.dice);const v=Math.floor(r.sum/2);A.hp=Math.max(0,A.hp-v);L.push(`   반동 피해 ${v} → HP ${A.hp}/${A.hpMax}`)}}
+  if(j.fumble){manaUse=MAGIC.fumbleCost(cost);L.push("   💀 시전 대실패: 마나를 모두 씀");if(sp.grade===5&&sp.dice){const r=rollExpr(sp.dice);const v=Math.floor(r.sum/2);A.hp=Math.max(0,A.hp-v);L.push(`   반동 피해 ${v} → HP ${A.hp}/${A.hpMax}`)}}
   A.mana-=manaUse;if(cost)L.push(`   🔷 마나 −${manaUse} → ${A.mana}/${A.manaMax}`);if(j.ok&&x)L[0]+=countSuccess(A,"주문 시전");
   logs(L,{k:"시전",who:A.name});if(C){C.acts=Math.max(0,C.acts-1)}saveNow();hooks.render()}
 export function learnSpell(e,n=1){const fam=SPFAM[e.cls];if(!fam)return"";const top=topGrade(e);const pool=[];for(let g=1;g<=top;g++)for(const s of SPELLS[fam][g]){const nm=s.split("|")[0];if(!e.spells.includes(nm))pool.push(nm)}

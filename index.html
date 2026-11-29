@@ -293,12 +293,63 @@ button.cc.tgt{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 12
 <script>
 (function(){
 "use strict";
+/* ===== config/rules.js ===== */
+// config/rules.js — 설정: 규칙 수치를 한곳에 모은다.
+// 목적: "규칙 하나를 바꾸면 값 하나만 고친다". 엔진(engine/)은 숫자를 직접 쓰지 않고 여기서 읽는다.
+// 의존: 없음 (최하위 계층). 공개: CHECK, SPEED, COMBAT, MAGIC, SKILL, LOOT_ROUNDS
+// 출처 표기: 각 값 옆 괄호는 규칙 문서의 장.
+
+/** 판정 (rules_core.md 3·5장) */
+const CHECK = {
+  min: 1,            // 목표값 최소 (1은 언제나 성공)
+  max: 19,           // 목표값 최대 (20은 언제나 실패)
+  adjClamp: 10,      // 난이도 + 상황 보정 합의 한계 ±10
+  overflowMax: 5,    // 압도 최대
+  crit: 1,           // 대성공 눈
+  fumble: 20,        // 대실패 눈
+  die: 20
+};
+
+/** 속도·추가 행동 (rules_core.md 9장, skills.md 4장 질풍·선수) */
+const SPEED = {
+  ratios: [2, 3, 4],          // 상대편 최고 속도 대비 배수 → 추가 행동 +1/+2/+3
+  galeRatios: [1.5, 2.5, 3.5],// 질풍(속도 15)일 때
+  galeStat: 15,               // 질풍이 열리는 속도
+  firstStat: [5, 10],         // 선수(동점이면 먼저): 속도 5 이상 10 미만
+  maxExtra: 3
+};
+
+/** 전투 (rules_core.md 10·12장) */
+const COMBAT = {
+  critDiceMult: 2,                 // 치명타: 피해 주사위 개수 2배 (추가 주사위 포함)
+  minDamage: 1,
+  counterTiers: ["상급", "정예", "전설"], // 반격할 수 있는 적 등급
+  zanzoStat: 15,                   // 잔상(민첩 15)
+  dyingRounds: 2,                  // 빈사 후 사망까지 라운드
+  powerPenalty: -2,                // 강타·내려찍기 목표 −2
+  flurryPenalty: -3                // 연격 두 공격 모두 −3
+};
+
+/** 마법 (rules_core.md 11장) */
+const MAGIC = {
+  failCost: cost => Math.ceil(cost / 2),   // 실패: 마나 절반(올림)
+  critCost: () => 0,                       // 대성공: 마나 없음
+  fumbleCost: cost => cost                 // 대실패: 마나 전부
+};
+
+/** 스킬 성장 (skills.md 1장): 다음 등급까지 필요한 성공 횟수, 최대 등급 */
+const SKILL = {need: [10, 10, 20, 30], maxGrade: 4, levelUpAt: [5, 9, 13, 17], levelUpCount: 2};
+
+/** 적 AI: 낮은 HP를 노리는 "영리한" 등급 (engine/ai.js 전략이 읽음) */
+const AI = {smartTiers: ["상급", "정예", "전설"], smartBoss: true};
+
 /* ===== data/rules.js ===== */
 // data/rules.js — 데이터: 난이도·무기·방어구·기술·상태·주문·사교·세력·적 특성 규칙표.
+
 /* ===== extra data (from rulebook plan.md + knowledge/*.md) ===== */
 const DIFF=[["쉬움",0],["보통",-2],["어려움",-4],["매우 어려움",-6],["영웅적",-8]];
 const ROMAN=["","I","II","III","IV"];
-const NEED=[10,10,20,30];
+const NEED=SKILL.need; /* 값은 config/rules.js SKILL.need 에서 바꾼다 */
 const WEAPONS={"맨손":["1","melee"],"단검":["1D4","finesse"],"몽둥이":["1D4","melee"],"손도끼":["1D6","melee"],"지팡이":["1D6","melee"],"창":["1D6","melee"],"메이스":["1D6","melee"],"단궁":["1D6","ranged"],"경량 석궁":["1D8","ranged"],"숏소드":["1D6","finesse"],"시미터":["1D6","finesse"],"레이피어":["1D8","finesse"],"롱소드":["1D8","melee"],"전투도끼":["1D8","melee"],"워해머":["1D8","melee"],"할버드":["1D10","melee"],"그레이트소드":["2D6","melee"],"그레이트액스":["1D12","melee"],"장궁":["1D8","ranged"],"중석궁":["1D10","ranged"]};
 const HEAVY=["할버드","그레이트소드","그레이트액스","장궁","중석궁"];
 const ARMOR={"없음":[0,0],"가죽":[1,0],"사슬 셔츠":[2,-1],"판금":[3,-3]};
@@ -403,9 +454,18 @@ const fmt2=n=>String(n).padStart(2,"0");
 
 
 
+
 /* manual dice: MQ = {label:[values]} filled from the "직접 입력" window; d() under label DLBL takes the next value */
 let MQ=null,DLBL="",MQHIT=0;
-function d(s){s=Math.max(1,Math.floor(s));if(MQ&&DLBL&&MQ[DLBL]&&MQ[DLBL].length){const v=MQ[DLBL].shift();if(v>=1&&v<=s){MQHIT++;return v}}const a=new Uint32Array(1);const lim=Math.floor(0x100000000/s)*s;let x;do{crypto.getRandomValues(a);x=a[0]}while(x>=lim);return x%s+1}
+/* 난수 원천. 기본은 crypto(편향 없는 정수). 테스트는 setRng(seeded(n))로 바꿔 결과를 재현한다. rng()는 [0,1) 실수를 돌려준다. */
+let RNG=null;
+/** 난수 원천을 바꾼다. 입력: ()=>[0,1) 함수 또는 null(기본 crypto 복귀). 출력: 이전 원천. */
+function setRng(f){const o=RNG;RNG=f||null;return o}
+/** 시드 고정 난수(mulberry32). 같은 시드 → 같은 수열. 테스트·재현용. */
+function seeded(seed){let a=seed>>>0;return()=>{a=a+0x6D2B79F5>>>0;let t=a;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296}}
+function rawDie(s){if(RNG)return Math.min(s,Math.floor(RNG()*s)+1);const a=new Uint32Array(1);const lim=Math.floor(0x100000000/s)*s;let x;do{crypto.getRandomValues(a);x=a[0]}while(x>=lim);return x%s+1}
+/** s면체 주사위 1개. "직접 입력" 큐(MQ)에 현재 라벨 값이 있으면 그 값을 먼저 쓴다. */
+function d(s){s=Math.max(1,Math.floor(s));if(MQ&&DLBL&&MQ[DLBL]&&MQ[DLBL].length){const v=MQ[DLBL].shift();if(v>=1&&v<=s){MQHIT++;return v}}return rawDie(s)}
 const pick=a=>a[d(a.length)-1];
 const range=(rows,n)=>rows.find(r=>n<=r[0])||rows[rows.length-1];
 const d100=()=>d(100);
@@ -425,12 +485,18 @@ function d20(adv,manual){const mv=parseInt(manual,10);if(mv>=1&&mv<=20)return{r:
   if(!adv){const r=d(20);return{r,raw:[r],manual:MQHIT>h0}}const a=d(20),b=d(20);return{r:adv>0?Math.min(a,b):Math.max(a,b),raw:[a,b],adv,manual:MQHIT>h0}}
 const diceSpec=(expr,k,l)=>{const p=parseExpr(expr||"");const o=[];if(p)p.dice.forEach(g=>{for(let i=0;i<Math.abs(g.n);i++)o.push({k,l:`${l} 1D${g.s}${Math.abs(g.n)>1?` #${i+1}`:""}`,s:g.s})});return o};
 const showR=x=>x.raw.length>1?`[${x.raw.join(",")}→${x.r}]`:`[${x.r}]`+(x.manual?"(실물)":"");
-function target(base,parts){/* parts: [{l,v,kind:'grade'|'adj'}] adj summed & clamped ±10 */
+/** 목표값 계산 (rules_core.md 3장).
+ * 입력: base=기반 스탯, parts=[{l,v,kind:'grade'|'adj'}] (grade=스킬·장비 등급, adj=난이도·상황 보정)
+ * 출력: {t:굴릴 목표값(1~19), ov:압도(0~5), raw:자르기 전 값, adj, clamped:±10에서 잘렸는지} */
+function target(base,parts){
   let adj=0,gr=0;for(const p of parts){if(p.kind==="adj")adj+=p.v;else gr+=p.v}
-  const clamped=Math.max(-10,Math.min(10,adj));const raw=base+gr+clamped;
-  return{t:Math.max(1,Math.min(19,raw)),ov:Math.max(0,Math.min(5,raw-19)),raw,adj,clamped:clamped!==adj}}
+  const L=CHECK.adjClamp;const clamped=Math.max(-L,Math.min(L,adj));const raw=base+gr+clamped;
+  return{t:Math.max(CHECK.min,Math.min(CHECK.max,raw)),ov:Math.max(0,Math.min(CHECK.overflowMax,raw-CHECK.max)),raw,adj,clamped:clamped!==adj}}
 const fmtT=x=>x.ov?`19(압도 ${x.ov})`:`${x.t}`;
-function judge(r,t){if(r===1)return{ok:true,crit:true,label:"대성공",cls:"r-crit",ic:"🌟"};if(r===20)return{ok:false,fumble:true,label:"대실패",cls:"r-fum",ic:"💀"};return r<=t?{ok:true,label:"성공",cls:"r-ok",ic:"✅"}:{ok:false,label:"실패",cls:"r-bad",ic:"❌"}}
+/** 한 번의 판정 결과 (rules_core.md 5장). 입력: 눈 r, 목표값 t. 출력: {ok,crit?,fumble?,label,cls,ic} */
+function judge(r,t){if(r===CHECK.crit)return{ok:true,crit:true,label:"대성공",cls:"r-crit",ic:"🌟"};if(r===CHECK.fumble)return{ok:false,fumble:true,label:"대실패",cls:"r-fum",ic:"💀"};return r<=t?{ok:true,label:"성공",cls:"r-ok",ic:"✅"}:{ok:false,label:"실패",cls:"r-bad",ic:"❌"}}
+/** 대항 판정 (rules_core.md 6장). a=공격·행동 쪽, b=지키는 쪽 {r,t}. 압도는 호출하는 쪽이 t에서 미리 뺀다.
+ * 출력: {win:"a"|"b", why, ja, jb} — 동점·둘 다 실패는 지키는 쪽(b). */
 function opposed(a,b){const ja=judge(a.r,a.t),jb=judge(b.r,b.t);
   if(ja.ok&&!jb.ok)return{win:"a",why:"한쪽만 성공",ja,jb};if(!ja.ok&&jb.ok)return{win:"b",why:"한쪽만 성공",ja,jb};
   if(!ja.ok&&!jb.ok)return{win:"b",why:"둘 다 실패, 지키는 쪽",ja,jb};
@@ -492,15 +558,27 @@ const ENV={"세계수":"자연 주문 +1, 불로 나무를 해치면 수호단 �
 const NODES=[...R5,"세계수 · 뿌리 둘레","세계수 · 줄기 안쪽","세계수 · 가지","천계","마계 · 변경","마계 · 중심"];
 const EDGES=[["중앙 평원","북부 설산",4],["중앙 평원","서부 대삼림",3],["중앙 평원","남부 해안",3],["중앙 평원","동부 황무지",4],["북부 설산","서부 대삼림",5],["북부 설산","동부 황무지",6],["서부 대삼림","남부 해안",5],["남부 해안","동부 황무지",6],["서부 대삼림","세계수 · 뿌리 둘레",1],["세계수 · 뿌리 둘레","세계수 · 줄기 안쪽",1],["세계수 · 줄기 안쪽","세계수 · 가지",2],["세계수 · 가지","천계",1,1],["세계수 · 뿌리 둘레","마계 · 변경",1,1],["마계 · 변경","마계 · 중심",3]];
 
+/* ===== config/settings.js ===== */
+// config/settings.js — 설정: 화면·진행 옵션의 기본값 (규칙과 무관한 것).
+// 목적: 기본값을 한곳에서 바꾼다. 의존: 없음. 공개: SETTINGS
+const SETTINGS = {
+  undoDepth: 30,       // 되돌리기 최대 단계 (state/store.js snap)
+  logLimit: 3000,      // 진행 기록 최대 줄 (state/log.js)
+  defaultPlayerView: false, // 새 캠페인에서 플레이어 화면으로 시작할지
+  gmHint: true,        // GM 도움말 표시
+  gachaFx: false       // 결과 연출(가챠 팝업) 기본 꺼짐 — 도구는 GM용이므로
+};
+
 /* ===== state/log.js ===== */
 // state/log.js — 상태: 진행 기록 추가.
 
 
 
 
+
 /* ================= LOG ================= */
 function log(txt,o={}){const e={id:newId(),gt:S.t,day:dayOf(S.t),hm:hm(S.t),rt:Date.now(),k:o.k||"기록",who:o.who||"",txt,dice:o.dice||null,vis:o.gm?"gm":"all",big:!!o.big};
-  S.log.push(e);if(S.log.length>3000)S.log.splice(0,S.log.length-3000);return e}
+  S.log.push(e);if(S.log.length>SETTINGS.logLimit)S.log.splice(0,S.log.length-SETTINGS.logLimit);return e}
 function logs(lines,o){for(const l of lines.filter(Boolean)){if(typeof l==="string")log(l,{...o,gm:o&&o.gm||/^\[GM/.test(l)});else log(l.t,{...o,...l})}}
 
 /* ===== engine/ai.js ===== */
@@ -511,13 +589,18 @@ function logs(lines,o){for(const l of lines.filter(Boolean)){if(typeof l==="stri
 
 
 
+
 /* ================= COMBAT UI + ENEMY AI ================= */
 const pcount=()=>Math.max(1,+(S&&S.playerCount)||0,S?S.pcs.length:0);
-const SMART=["상급","정예","전설"];
+/* 대상 고르기 전략 (전략 패턴): 새 AI는 TARGETING에 등록하고 pickStrategy에서 고른다. */
+const TARGETING={
+  /** 영리함: HP가 가장 낮은 PC */ lowestHp:{pick:P=>P.slice().sort((a,b)=>a.hp-b.hp)[0]},
+  /** 보통: 무작위 */ random:{pick:P=>P[d(P.length)-1]}};
+const pickStrategy=e=>(AI.smartBoss&&e.boss)||AI.smartTiers.includes(e.tier)?TARGETING.lowestHp:TARGETING.random;
 function foeTargets(){const C=S.combat;return livePcs().filter(p=>p.hp>0&&(!C||C.pcs.includes(p.id)))}
 /* enemy chooses a target: smart enemies (상급+ / boss) go for lowest HP, others pick at random */
 function foePick(e){const P=foeTargets();if(!P.length)return null;
-  if(e.boss||SMART.includes(e.tier))return P.slice().sort((a,b)=>a.hp-b.hp)[0];return P[d(P.length)-1]}
+  return pickStrategy(e).pick(P)}
 function foeTgt(){const C=S.combat,a=curActor();if(!C||!a||a.kind!=="foe")return null;let t=C.ai&&byId(C.ai.tgt);
   if(!t||t.dead||t.hp<=0){t=foePick(a);C.ai={tgt:t?t.id:null}}return t}
 /* after an enemy action: more actions -> new target, else end its turn automatically */
@@ -557,6 +640,7 @@ function installHooks(impl){Object.assign(hooks,impl)}
 
 
 
+
 /* ================= COMBAT ================= */
 function makeFoe(tier,name,o={}){const T=TIERS[tier]||TIERS.하급;const h=rollExpr(T.hp),s=rollExpr(T.spd);let hp=h.sum;if(o.boss)hp*=2;
   return{id:newId(),kind:"foe",name,tier,hp,hpMax:hp,atk:T.atk,eva:T.eva,dmg:T.dmg,dr:T.dr,speed:s.sum,attacks:["상급","정예"].includes(tier)?2:tier==="전설"?3:1,
@@ -572,9 +656,11 @@ function npcToFoe(n){const num=s=>{const m=String(s||"").match(/\d+/);return m?+
 const canCounter=e=>e.kind==="pc"?!e.dead:!!e.canCounter;
 const curActor=()=>{const C=S.combat;if(!C)return null;const o=C.order[C.cur];return o?byId(o.id):null};
 const side=e=>e.kind==="pc"?"pc":"foe";
-function extraActs(e,P){const opp=P.filter(x=>side(x)!==side(e)&&x.hp>0);const f=Math.max(0,...opp.map(speedOf));if(!f)return 0;const r=speedOf(e)/f;const th=(e.kind==="pc"&&e.stats.속도>=15)?[1.5,2.5,3.5]:[2,3,4];return r>=th[2]?3:r>=th[1]?2:r>=th[0]?1:0}
+/** 속도 비교로 얻는 추가 행동 수 (rules_core.md 9장). 상대편 중 가장 빠른 쪽과 비교, 질풍은 기준이 낮다. 최대 SPEED.maxExtra. */
+function extraActsFor(mySpeed,fastestOpp,gale){if(!fastestOpp)return 0;const r=mySpeed/fastestOpp;const th=gale?SPEED.galeRatios:SPEED.ratios;let n=0;th.forEach((t,i)=>{if(r>=t)n=i+1});return Math.min(SPEED.maxExtra,n)}
+function extraActs(e,P){const opp=P.filter(x=>side(x)!==side(e)&&x.hp>0);const f=Math.max(0,...opp.map(speedOf));return extraActsFor(speedOf(e),f,e.kind==="pc"&&e.stats.속도>=SPEED.galeStat)}
 function startCombat(pcIds,foes){const P=[...pcIds.map(byId).filter(Boolean),...foes];S.foes=foes;
-  const rows=P.map(e=>({id:e.id,s:speedOf(e),fast:e.kind==="pc"&&e.stats.속도>=5&&e.stats.속도<10?0:1,tb:d(20)}));
+  const rows=P.map(e=>({id:e.id,s:speedOf(e),fast:e.kind==="pc"&&e.stats.속도>=SPEED.firstStat[0]&&e.stats.속도<SPEED.firstStat[1]?0:1/* 선수 */,tb:d(20)}));
   rows.sort((a,b)=>b.s-a.s||a.fast-b.fast||a.tb-b.tb);
   const dup=new Set(rows.filter(x=>rows.some(y=>y!==x&&y.s===x.s)).map(x=>x.id));
   S.combat={round:1,order:rows.map(r=>({id:r.id,s:r.s,tb:dup.has(r.id)?r.tb:null})),cur:0,startT:S.t,pcs:pcIds,counter:null,defeated:[]};
@@ -616,10 +702,10 @@ function applyDamage(D,dmg,physical=true){let red=physical?physRed(D):0;let v=Ma
   D.hp=Math.max(0,D.hp-v);let note="";if(has(D,"기절")){rmCond(D,"기절");note+=" · 기절에서 깸"}if(has(D,"매혹"))note+=" · 매혹 저항 다시 굴림";
   if(D.hp===0&&!has(D,"빈사")){note+=" · "+dropTo0(D);if(D.kind==="foe"&&S.combat&&!S.combat.defeated.includes(D.id))S.combat.defeated.push(D.id)}
   return{v,note,red}}
-function rollDamage(A,ai,D,crit,manual,extraDie){const mv=parseInt(manual,10);let r;if(mv>=0&&String(manual).trim()!==""){r={rolls:[mv],sum:mv,flat:0,expr:"실물"}}else r=rollExpr(ai.die,crit?2:1,extraDie||0);
+function rollDamage(A,ai,D,crit,manual,extraDie){const mv=parseInt(manual,10);let r;if(mv>=0&&String(manual).trim()!==""){r={rolls:[mv],sum:mv,flat:0,expr:"실물"}}else r=rollExpr(ai.die,crit?COMBAT.critDiceMult:1,extraDie||0);
   let raw=r.sum+(ai.mod||0);let fire="";if(realmOf(S.region)==="마계"&&/화염|불/.test(ai.name)){const f=d(6);raw+=f;fire=` +마계 화염 1D6[${f}]`}
   if(A.kind==="pc"&&A.rage&&ai.type!=="spell"&&ai.type!=="ranged"){const rb=A.lv>=16?4:A.lv>=9?3:2;raw+=rb;fire+=` +격노 ${rb}`}
-  if(ai.bonusDie){const b=rollExpr(ai.bonusDie);raw+=b.sum;fire+=` +${ai.bonusLbl} ${diceTxt(b)}`}
+  if(ai.bonusDie){const b=rollExpr(ai.bonusDie,crit?COMBAT.critDiceMult:1);/* rules_core 10장: 치명타는 추가 주사위도 2배 */raw+=b.sum;fire+=` +${ai.bonusLbl} ${diceTxt(b)}`}
   const dr=ai.type==="spell"?0:drOf(D);const pre=Math.max(1,raw-dr);const res=applyDamage(D,pre,ai.type!=="spell");
   return{txt:`피해 ${r.expr==="실물"?"실물 "+mv:diceTxt(r)}${crit?" (치명 2배)":""}${ai.mod?sg(ai.mod):""}${fire}${dr?` −감소${dr}`:""}${res.red?` −몸${res.red}`:""} = ${res.v}`,dmg:res.v,note:res.note}}
 function injury(D){const r=d(6);let t;if(r<=2){addCond(D,"출혈");t="출혈"}else if(r<=4){addCond(D,"골절");t="골절"}else if(r===5){t="흉터 (외모 특징 추가)";if(D.kind==="pc")D.look=(D.look||"")+" · 전투 흉터"}else{if(D.kind==="pc"){const s=rs();D.stats[s]=Math.max(1,D.stats[s]-1);t=`영구 손상: ${s} −1`}else t="영구 손상"}return`중상표 1D6[${r}] ${t}`}
@@ -633,14 +719,14 @@ function attackOnce(A,ai,D,opt){const aParts=[...ai.parts];if(opt.aMod)aParts.pu
     return{line:`${head} ${ja.fumble?"💀 대실패":"❌ 빗나감"}`,fumble:ja.fumble}}
   const ep=evaParts(D);const dParts=[...ep.parts];if(opt.dMod)dParts.push({l:"보정",v:opt.dMod,kind:"adj"});if(D.throwFail){dParts.push({l:"몸 던지기 실패",v:-2,kind:"adj"});D.throwFail=false}
   if(D.kind==="pc")autoMods(D,"민첩","회피",{}).forEach(m=>m.on&&dParts.push(m));
-  const dT=target(ep.base,dParts);const dAdv=(opt.dAdv||0)+(D.disEva?-1:0)+(D.advNext?1:0);D.disEva=false;
-  const tA=aT.t,tB=Math.max(1,dT.t-aT.ov);const b=withL("회피"+K,()=>d20(Math.sign(dAdv),opt.manD));const o=opposed({r:a.r,t:tA},{r:b.r,t:tB});
+  const dT=target(ep.base,dParts);const dAdv=(opt.dAdv||0)+(D.disEva?-1:0);/* 완벽 회피의 유리는 "다음 행동"에만 (회피는 행동 아님) */D.disEva=false;
+  /* 압도는 양쪽 모두 상대 목표값을 낮춘다 (rules_core 3·6장) */const tA=Math.max(1,aT.t-dT.ov),tB=Math.max(1,dT.t-aT.ov);const b=withL("회피"+K,()=>d20(Math.sign(dAdv),opt.manD));const o=opposed({r:a.r,t:tA},{r:b.r,t:tB});
   const line0=`${head} ${o.ja.ic} vs ${D.name} 회피 ${showR(b)}/${tB} ${o.jb.ic}`;
   if(o.win==="a"){const dm=withL("피해"+K,()=>rollDamage(A,ai,D,false,opt.manDmg));return{line:`${line0} → 명중 (${o.why}) · ${dm.txt} → ${D.name} HP ${D.hp}/${D.hpMax}${dm.note}${countSuccess(A,ai.skill)}`,hit:true,dmg:dm.dmg}}
   let line=`${line0} → 빗나감 (${o.why})${o.jb.crit?" · 완벽 회피 (다음 행동 유리)":""}${o.jb.fumble?" · 회피 대실패 (다음 회피 불리)":""}${o.ja.fumble?" · 💀 공격 대실패":""}`;
   if(o.jb.crit)D.advNext=true;if(o.jb.fumble)D.disEva=true;if(o.jb.ok)line+=countSuccess(D,"회피");
-  const melee=ai.type==="melee"||ai.type==="finesse";const zan=D.kind==="pc"&&D.stats.민첩>=15&&ai.type==="ranged";
-  if(!opt.counter&&(melee||zan)&&o.jb.ok&&canCounter(D)&&D.hp>0&&!helpless(D))return{line:line+` · 🔄 반격 기회! ${A.name}의 차례가 끝난다`,counter:true,cAdv:o.jb.crit||zan};
+  const melee=ai.type==="melee"||ai.type==="finesse";/* 잔상(민첩 15, 항상): 모든 반격 유리 + 원거리도 반격 가능 (skills.md 4장) */const zan=hasSS(D,"잔상");
+  if(!opt.counter&&(melee||(zan&&ai.type==="ranged"))&&o.jb.ok&&canCounter(D)&&D.hp>0&&!helpless(D))return{line:line+` · 🔄 반격 기회! ${A.name}의 차례가 끝난다`,counter:true,cAdv:o.jb.crit||zan};
   return{line,fumble:o.ja.fumble}}
 function doAttack(aid,wi,did,opt={}){const A=byId(aid),D=byId(did);if(!A||!D)return;const ammo=A.kind==="pc"?ammoFor(A.weapons[wi]||A.weapons[0]):null;let stk=null;
   if(ammo){stk=ammoStack(A,ammo);if(!stk||stk.q<=0){hooks.toast(`${A.name}: ${ammo}이(가) 없어 ${(A.weapons[wi]||A.weapons[0]).n}을(를) 쏠 수 없습니다. 다른 무기를 고르거나 ${ammo}을(를) 구하세요.`,4000);return}}
@@ -686,6 +772,7 @@ function formulaTxt(base,label,parts,T){return`${label} ${base}`+parts.map(p=>` 
 
 
 
+
 /* ================= SPELLS ================= */
 function spellData(name){for(const fam in SPELLS)for(const g in SPELLS[fam])for(const s of SPELLS[fam][g]){const p=s.split("|");if(p[0]===name)return{name:p[0],type:p[1],dice:p[2],cond:p[3],desc:p[4],grade:+g,fam}}return null}
 function cantripDice(dice,lv){const n=lv>=17?4:lv>=11?3:lv>=5?2:1;return dice.replace(/^1D/,n+"D")}
@@ -700,7 +787,7 @@ function castSpell(cid,name,tids,opt={}){const A=byId(cid);const sp=spellData(na
   if(!freeCast&&sp.type!=="공격"&&sp.type!=="범위"&&sp.type!=="상태"){x=withL("시전",()=>d20(opt.adv,opt.man));j=judge(x.r,T.t)}
   if(sp.type==="공격"||sp.type==="범위"||sp.type==="상태"){x=withL("시전",()=>d20(opt.adv,opt.man));j=judge(x.r,T.t)}
   L.push(`✨ ${A.name} ${sp.name} (${sp.grade?sp.grade+"등급":"소마법"}·${sp.type}) ${x?`${showR(x)}/${fmtT(T)} ${j.ic} ${j.label}`:"판정 없음"}\n   ${ft}`);
-  let manaUse=cost;if(x){if(j.crit)manaUse=0;else if(!j.ok&&!j.fumble)manaUse=Math.ceil(cost/2)}
+  let manaUse=cost;if(x){if(j.crit)manaUse=MAGIC.critCost(cost);else if(!j.ok&&!j.fumble)manaUse=MAGIC.failCost(cost)}/* rules_core 11장 */
   const extra=j.crit&&sp.dice?1:0;
   const dmgRoll=()=>{const r=withL("효과",()=>rollExpr(dice,1,extra));let s=r.sum;let fire="";if(realmOf(S.region)==="마계"&&/화염|불|작열/.test(sp.name)){const f=d(6);s+=f;fire=` +화염 1D6[${f}]`}return{r,s,txt:diceTxt(r)+fire}};
   if(sp.type==="공격"){for(const D of targets){if(helpless(D)){if(j.ok){const dm=dmgRoll();const res=applyDamage(D,dm.s,false);L.push(`   → ${D.name} (회피 없음) 피해 ${dm.txt} = ${res.v} · HP ${D.hp}/${D.hpMax}${res.note}`)}continue}
@@ -715,7 +802,7 @@ function castSpell(cid,name,tids,opt={}){const A=byId(cid);const sp=spellData(na
   else if(sp.type==="치유"&&j.ok){for(const D of targets){const r=withL("효과",()=>rollExpr(dice,1,extra));const b=D.hp;D.hp=Math.min(D.hpMax,D.hp+Math.max(1,r.sum));let n="";if(has(D,"빈사")){rmCond(D,"빈사");if(D.hp<1)D.hp=1;n=" · 빈사에서 깨어남"}if(sp.grade>=2&&rmCond(D,"골절"))n+=" · 골절 치료";L.push(`   → ${D.name} 회복 ${diceTxt(r)} · HP ${b}→${D.hp}/${D.hpMax}${n}`)}}
   else if(j.ok){for(const D of targets){let n="";if(sp.cond)n=addCond(D,sp.cond);if(/저주 하나를 푼다/.test(sp.desc)&&rmCond(D,"저주"))n="저주 해제";if(/중독/.test(sp.desc)&&sp.name==="회복"){rmCond(D,"중독")||rmCond(D,"골절");n="중독·골절 하나 해제"}if(/HP 1로|안정/.test(sp.desc)&&has(D,"빈사")){rmCond(D,"빈사");D.hp=Math.max(1,D.hp);n="빈사에서 HP 1로"}L.push(`   → ${D.name}: ${sp.desc}${n?" · "+n:""}`)}if(!targets.length)L.push(`   효과: ${sp.desc}`)}
   if(j.crit&&x)L.push("   🌟 시전 대성공: 마나를 쓰지 않음, 피해 주사위 1개 추가 (또는 GM이 지속 2배로)");
-  if(j.fumble){manaUse=cost;L.push("   💀 시전 대실패: 마나를 모두 씀");if(sp.grade===5&&sp.dice){const r=rollExpr(sp.dice);const v=Math.floor(r.sum/2);A.hp=Math.max(0,A.hp-v);L.push(`   반동 피해 ${v} → HP ${A.hp}/${A.hpMax}`)}}
+  if(j.fumble){manaUse=MAGIC.fumbleCost(cost);L.push("   💀 시전 대실패: 마나를 모두 씀");if(sp.grade===5&&sp.dice){const r=rollExpr(sp.dice);const v=Math.floor(r.sum/2);A.hp=Math.max(0,A.hp-v);L.push(`   반동 피해 ${v} → HP ${A.hp}/${A.hpMax}`)}}
   A.mana-=manaUse;if(cost)L.push(`   🔷 마나 −${manaUse} → ${A.mana}/${A.manaMax}`);if(j.ok&&x)L[0]+=countSuccess(A,"주문 시전");
   logs(L,{k:"시전",who:A.name});if(C){C.acts=Math.max(0,C.acts-1)}saveNow();hooks.render()}
 function learnSpell(e,n=1){const fam=SPFAM[e.cls];if(!fam)return"";const top=topGrade(e);const pool=[];for(let g=1;g<=top;g++)for(const s of SPELLS[fam][g]){const nm=s.split("|")[0];if(!e.spells.includes(nm))pool.push(nm)}
@@ -871,8 +958,8 @@ function npcFor(f){const reg=S.region;let pool;const secHas=s=>NPCS.filter(n=>n.
 function path(a,b){const dist={},prev={},Q=new Set(NODES);NODES.forEach(n=>dist[n]=Infinity);dist[a]=0;
   while(Q.size){let u=null;for(const n of Q)if(u===null||dist[n]<dist[u])u=n;Q.delete(u);if(dist[u]===Infinity)break;
     for(const[x,y,w,p]of EDGES){if(p&&!S.portal)continue;const v=x===u?y:y===u?x:null;if(v&&dist[u]+w<dist[v]){dist[v]=dist[u]+w;prev[v]=u}}}
-  if(!NODES.includes(a)||dist[b]===Infinity)return null;const route=[b];while(route[0]!==a)route.unshift(prev[route[0]]);return{days:dist[b],route}}
-function travel(to,horse){const p=path(S.region,to);if(!p){hooks.toast("통로가 닫혀 있어 갈 수 없습니다.");return}let days=horse?Math.ceil(p.days/2):p.days;
+  /* 모르는 목적지(빈 값 등)는 null — 예전에는 경로 복원이 끝나지 않아 앱이 멈췄다 */if(!NODES.includes(a)||!NODES.includes(b)||dist[b]===Infinity)return null;const route=[b];while(route[0]!==a)route.unshift(prev[route[0]]);return{days:dist[b],route}}
+function travel(to,horse){if(!to||to===S.region){hooks.toast("갈 곳을 고르세요.");return}const p=path(S.region,to);if(!p){hooks.toast("통로가 닫혀 있어 갈 수 없습니다.");return}let days=horse?Math.ceil(p.days/2):p.days;
   log(`🧭 여행 시작: ${S.region} → ${to} (${p.route.join(" → ")}) · ${days}일${horse?" (말)":""}`,{k:"이동",big:true});S.place="길 위";let rain=0;
   for(let i=1;i<=days&&i<60;i++){advance(1440,`여정 ${i}일째`);if(S.ev&&S.ev.name==="폭우"&&rain<3){days++;rain++;log("☔ 폭우로 이동이 절반 — 하루 더 걸린다",{k:"이동"})}}
   if(realmOf(S.region)==="인간계"&&realmOf(to)==="세계수"&&!S.elfPermit)log(`[GM] 엘프의 허락 없이 세계수에 들어가면 수호단의 추적을 받습니다.`,{k:"이동",gm:true});
@@ -885,6 +972,7 @@ const attFromRep=r=>r>=2?"우호":r>=0?"무관심":r===-1?"경계":"적대";
 
 /* ===== engine/character.js ===== */
 // engine/character.js — 엔진: 캐릭터 파생 값 — 소지품, 기술 등급, 회피·피해 감소, 자동 보정, 상태 (DOM 없음).
+
 
 
 
@@ -972,7 +1060,7 @@ const todayEv=()=>S.ev&&S.ev.day===dayOf(S.t)&&S.ev.pub!=="비공개"?S.ev:null;
 /* success counting */
 function countSuccess(e,name){if(!e||e.kind!=="pc"||!name)return"";let s=skObj(e,name);if(!s){if(SKILLS[name]||name.startsWith("◆")){s={n:name,g:0,c:0};e.skills.push(s)}else return""}
   if(name.startsWith("◆")){const ss=statSkills(e).find(x=>x.key===name);if(ss&&ss.always)return""}
-  if(s.g>=4)return"";s.c++;if(s.c>=NEED[s.g]){s.g++;s.c=0;return` · 📌 ${skLabel(e,name)} 등급 ${ROMAN[s.g]} 달성!`}return` · ${skLabel(e,name)} ${s.c}/${NEED[s.g]}`}
+  if(s.g>=SKILL.maxGrade)return"";s.c++;if(s.c>=SKILL.need[s.g]){s.g++;s.c=0;return` · 📌 ${skLabel(e,name)} 등급 ${ROMAN[s.g]} 달성!`}return` · ${skLabel(e,name)} ${s.c}/${SKILL.need[s.g]}`}
 function skLabel(e,key){if(key&&key.startsWith("◆")){const st=key.slice(1);const ss=e&&e.kind==="pc"?statSkills(e).find(x=>x.stat===st):null;return ss?ss.n:st+" 계열"}return key}
 function skBaseStat(e,key){if(!key)return null;if(key.startsWith("◆"))return key.slice(1);if(key==="주문 시전")return spellStat(e)||"지능";const b=BASESK.find(x=>x[0]===key);if(b)return b[1]==="*"?null:b[1];return SKILLS[key]||null}
 function allSkillKeys(e){const L=Object.keys(SKILLS).map(k=>({k,l:k}));BASESK.forEach(b=>L.push({k:b[0],l:b[0]+" (기본)"}));if(e&&e.kind==="pc")statSkills(e).forEach(x=>L.push({k:x.key,l:`${x.n} (${x.stat} 계열)`}));return L}
@@ -993,6 +1081,7 @@ function exploreOrder(){return livePcs().slice().sort((a,b)=>speedOf(b)-speedOf(
 
 
 
+
 /* ================= STATE / SAVE ================= */
 const IDX="isekai-trpg:slots",SK=id=>"isekai-trpg:slot:"+id,CUR="isekai-trpg:current";
 function lsGet(k,f){try{const v=localStorage.getItem(k);return v?JSON.parse(v):f}catch(e){return f}}
@@ -1006,7 +1095,7 @@ function setU(v){U=v;return v}
               // undo stack (json strings)
 let UI={tab:"play",logQ:"",npcQ:"",selPc:null,wz:null,gmUnlocked:false};
 function blankCampaign(name){return{v:1,id:newId(),name:name||"새 캠페인",ruleset:"핵심 규칙서 v3.3",created:Date.now(),updated:Date.now(),
-  settings:{pin:"",gmHint:true,playerView:false},started:false,t:8*60,scene:1,turnIdx:0,
+  settings:{pin:"",gmHint:SETTINGS.gmHint,playerView:SETTINGS.defaultPlayerView},started:false,t:8*60,scene:1,turnIdx:0,
   region:"중앙 평원",place:"교역 도시",portal:false,gold:0,stash:[],
   pcs:[],foes:[],combat:null,ev:null,evHist:[],pending:[],objs:[],clues:[],used:{},known:{},cleared:[],towers:{},dg:null,
   lastLongDay:0,card:null,seal:0,npc:{},fac:Object.fromEntries(FACTIONS.map(f=>[f,0])),gmNotes:"",log:[],foeQueue:[],sceneRounds:0}}
@@ -1017,7 +1106,7 @@ function saveNow(){if(!S)return;S.updated=Date.now();const ok=lsSet(SK(S.id),S);
 function loadSlot(id){const s=lsGet(SK(id),null);if(!s)return false;S=migrate(s);U=[];lsSet(CUR,id);return true}
 function deleteSlot(id){try{localStorage.removeItem(SK(id))}catch(e){}lsSet(IDX,slots().filter(x=>x.id!==id));if(S&&S.id===id)S=null}
 function migrate(s){const b=blankCampaign(s.name);for(const k in b)if(s[k]===undefined)s[k]=b[k];s.settings=Object.assign(b.settings,s.settings||{});s.pcs.forEach(ensurePc);s.stash=normItems(s.stash);return s}
-function snap(){if(!S)return;U.push(JSON.stringify(S));if(U.length>30)U.shift()}
+function snap(){if(!S)return;U.push(JSON.stringify(S));if(U.length>SETTINGS.undoDepth)U.shift()}
 function commit(){saveNow();hooks.render()}
 
 /* ===== ui/dom.js ===== */
@@ -1929,6 +2018,7 @@ document.addEventListener("change",ev=>{if(ev.target.id==="foeTgtSel"&&S&&S.comb
 
 
 
+
 /* ================= GACHA ROLL POPUP (display only; never changes values) ================= */
 const FX={on:true,busy:null};
 const fxReduced=()=>{try{return matchMedia("(prefers-reduced-motion: reduce)").matches}catch(e){return false}};
@@ -2005,7 +2095,7 @@ function fxPlay(k){const W=UI.wz;if(!W||!W["r"+k]||!FX.on)return;fxClose();
 
 /* side effects (listeners / ACT extensions) run from app.js in a fixed order */
 function installFx(){
-try{FX.on=localStorage.getItem("trpg.fx")==="on"}catch(e){}
+FX.on=SETTINGS.gachaFx;try{const v=localStorage.getItem("trpg.fx");if(v)FX.on=v==="on"}catch(e){}
 {const _orig=ACT.wzRoll;ACT.wzRoll=(d,b)=>{fxClose();FX.pending=1;try{_orig(d,b)}finally{FX.pending=0}fxPlay(+d.k)};
  ACT.fxToggle=()=>{FX.on=!FX.on;try{localStorage.setItem("trpg.fx",FX.on?"on":"off")}catch(e){}render()};
  setWizardHook(_rw=>{const h=_rw();const s=UI.wz&&UI.wz.step;if(!(s>=1&&s<=5))return h;

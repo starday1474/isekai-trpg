@@ -1,12 +1,13 @@
 // engine/character.js — 엔진: 캐릭터 파생 값 — 소지품, 기술 등급, 회피·피해 감소, 자동 보정, 상태 (DOM 없음).
 import {STATS} from "../data/base.js";
 import {CLASSLV, CLS, GUIDE} from "../data/classes.js";
-import {ARMOR, BASESK, GRADES, HEAVY, NEED, ROMAN, SKILLS, SKWORDS, STATSK} from "../data/rules.js";
+import {ARMOR, BASESK, GRADES, HEAVY, ROMAN, SKILLS, SKWORDS, STATSK} from "../data/rules.js";
 import {d} from "./dice.js";
 import {dayOf, isNight} from "./time.js";
 import {sMod} from "./util.js";
 import {realmOf} from "./world.js";
 import {S} from "../state/store.js";
+import {SKILL} from "../config/rules.js";
 
 /* ================= CHARACTER DERIVED ================= */
 export const avgLv=()=>{const P=livePcs();return P.length?Math.round(P.reduce((a,e)=>a+e.lv,0)/P.length):1};
@@ -86,7 +87,7 @@ export const todayEv=()=>S.ev&&S.ev.day===dayOf(S.t)&&S.ev.pub!=="비공개"?S.e
 /* success counting */
 export function countSuccess(e,name){if(!e||e.kind!=="pc"||!name)return"";let s=skObj(e,name);if(!s){if(SKILLS[name]||name.startsWith("◆")){s={n:name,g:0,c:0};e.skills.push(s)}else return""}
   if(name.startsWith("◆")){const ss=statSkills(e).find(x=>x.key===name);if(ss&&ss.always)return""}
-  if(s.g>=4)return"";s.c++;if(s.c>=NEED[s.g]){s.g++;s.c=0;return` · 📌 ${skLabel(e,name)} 등급 ${ROMAN[s.g]} 달성!`}return` · ${skLabel(e,name)} ${s.c}/${NEED[s.g]}`}
+  if(s.g>=SKILL.maxGrade)return"";s.c++;if(s.c>=SKILL.need[s.g]){s.g++;s.c=0;return` · 📌 ${skLabel(e,name)} 등급 ${ROMAN[s.g]} 달성!`}return` · ${skLabel(e,name)} ${s.c}/${SKILL.need[s.g]}`}
 export function skLabel(e,key){if(key&&key.startsWith("◆")){const st=key.slice(1);const ss=e&&e.kind==="pc"?statSkills(e).find(x=>x.stat===st):null;return ss?ss.n:st+" 계열"}return key}
 export function skBaseStat(e,key){if(!key)return null;if(key.startsWith("◆"))return key.slice(1);if(key==="주문 시전")return spellStat(e)||"지능";const b=BASESK.find(x=>x[0]===key);if(b)return b[1]==="*"?null:b[1];return SKILLS[key]||null}
 export function allSkillKeys(e){const L=Object.keys(SKILLS).map(k=>({k,l:k}));BASESK.forEach(b=>L.push({k:b[0],l:b[0]+" (기본)"}));if(e&&e.kind==="pc")statSkills(e).forEach(x=>L.push({k:x.key,l:`${x.n} (${x.stat} 계열)`}));return L}

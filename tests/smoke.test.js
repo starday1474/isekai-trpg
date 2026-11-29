@@ -7,7 +7,7 @@ window.addEventListener("error",e=>__E.push("ERR "+e.message+" @"+e.lineno));
 const _ce=console.error;console.error=(...a)=>{__E.push("CE "+a.map(x=>x&&x.stack||String(x)).join(" "));_ce(...a)};
 function ok(c,m){__R.push((c?"PASS ":"FAIL ")+m);console.log("STEP "+m)}
 function click(act,ds){const b=[...document.querySelectorAll(`[data-act="${act}"]`)].find(x=>!ds||Object.entries(ds).every(([k,v])=>x.dataset[k]==String(v)));if(!b){__R.push("FAIL no button "+act+" "+JSON.stringify(ds||{}));return false}b.click();return true}
-setTimeout(()=>{try{
+setTimeout(()=>{try{setRng(seeded(4242));
   localStorage.clear();S=null;render();ok(!!document.querySelector('[data-act="newCamp"]'),"title screen");
   $("newName").value="테스트 캠페인";click("newCamp");ok(UI.tab==="create","wizard opened");
   for(let n=0;n<2;n++){if(n===1)click("addPlayer");

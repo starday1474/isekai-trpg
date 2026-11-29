@@ -1,8 +1,9 @@
 // data/rules.js — 데이터: 난이도·무기·방어구·기술·상태·주문·사교·세력·적 특성 규칙표.
+import {SKILL} from "../config/rules.js";
 /* ===== extra data (from rulebook plan.md + knowledge/*.md) ===== */
 export const DIFF=[["쉬움",0],["보통",-2],["어려움",-4],["매우 어려움",-6],["영웅적",-8]];
 export const ROMAN=["","I","II","III","IV"];
-export const NEED=[10,10,20,30];
+export const NEED=SKILL.need; /* 값은 config/rules.js SKILL.need 에서 바꾼다 */
 export const WEAPONS={"맨손":["1","melee"],"단검":["1D4","finesse"],"몽둥이":["1D4","melee"],"손도끼":["1D6","melee"],"지팡이":["1D6","melee"],"창":["1D6","melee"],"메이스":["1D6","melee"],"단궁":["1D6","ranged"],"경량 석궁":["1D8","ranged"],"숏소드":["1D6","finesse"],"시미터":["1D6","finesse"],"레이피어":["1D8","finesse"],"롱소드":["1D8","melee"],"전투도끼":["1D8","melee"],"워해머":["1D8","melee"],"할버드":["1D10","melee"],"그레이트소드":["2D6","melee"],"그레이트액스":["1D12","melee"],"장궁":["1D8","ranged"],"중석궁":["1D10","ranged"]};
 export const HEAVY=["할버드","그레이트소드","그레이트액스","장궁","중석궁"];
 export const ARMOR={"없음":[0,0],"가죽":[1,0],"사슬 셔츠":[2,-1],"판금":[3,-3]};

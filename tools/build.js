@@ -28,7 +28,7 @@ function visit(file) {
 visit(path.join(ROOT, "app.js"));
 
 const declared = new Map();
-const DECL_RE = /^(?:export\s+)?(?:async\s+)?(?:function\*?\s+|const\s+|let\s+|var\s+)([A-Za-z_$][\w$]*)/gm;
+const DECL_RE = /^(?:export\s+)?(?:async\s+)?(?:function\*?\s+|class\s+|const\s+|let\s+|var\s+)([A-Za-z_$][\w$]*)/gm;
 const parts = order.map(file => {
   const rel = path.relative(ROOT, file).split(path.sep).join("/");
   let src = fs.readFileSync(file, "utf8");

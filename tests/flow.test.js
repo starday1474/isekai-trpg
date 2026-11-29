@@ -2,7 +2,7 @@ function manual(act,ds,vals){const b=[...document.querySelectorAll(`[data-act="m
 HTMLAnchorElement.prototype.click=function(){};window.confirm=()=>true;window.prompt=(m,d)=>d||"";const R=[],E=[];window.addEventListener("error",e=>E.push("ERR "+e.message));const oce=console.error;console.error=(...a)=>{E.push("CE "+a.join(" "));oce(...a)};
 const ok=(c,m)=>R.push((c?"PASS ":"FAIL ")+m);
 function click(act,ds){const b=[...document.querySelectorAll(`[data-act="${act}"]`)].find(x=>!ds||Object.entries(ds).every(([k,v])=>x.dataset[k]==String(v)));if(b&&!b.disabled){b.click();return true}return false}
-setTimeout(()=>{try{localStorage.clear();S=null;render();
+setTimeout(()=>{try{setRng(seeded(4242));localStorage.clear();S=null;render();
  ok(document.querySelectorAll('[data-act=pickN]').length===5,"player count 1~5 buttons");click("pickN",{n:2});$("newName").value="흐름";click("newCamp");
  ok(S.playerCount===2,"playerCount stored 2");
  for(let n=0;n<2;n++){ok(document.body.textContent.includes(`플레이어 ${n+1}/2`),`wizard progress 플레이어 ${n+1}/2`);

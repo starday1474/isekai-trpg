@@ -4,14 +4,19 @@ import {curActor, nextTurn} from "./combat.js";
 import {d} from "./dice.js";
 import {log} from "../state/log.js";
 import {S} from "../state/store.js";
+import {AI} from "../config/rules.js";
 
 /* ================= COMBAT UI + ENEMY AI ================= */
 export const pcount=()=>Math.max(1,+(S&&S.playerCount)||0,S?S.pcs.length:0);
-const SMART=["상급","정예","전설"];
+/* 대상 고르기 전략 (전략 패턴): 새 AI는 TARGETING에 등록하고 pickStrategy에서 고른다. */
+export const TARGETING={
+  /** 영리함: HP가 가장 낮은 PC */ lowestHp:{pick:P=>P.slice().sort((a,b)=>a.hp-b.hp)[0]},
+  /** 보통: 무작위 */ random:{pick:P=>P[d(P.length)-1]}};
+export const pickStrategy=e=>(AI.smartBoss&&e.boss)||AI.smartTiers.includes(e.tier)?TARGETING.lowestHp:TARGETING.random;
 export function foeTargets(){const C=S.combat;return livePcs().filter(p=>p.hp>0&&(!C||C.pcs.includes(p.id)))}
 /* enemy chooses a target: smart enemies (상급+ / boss) go for lowest HP, others pick at random */
 export function foePick(e){const P=foeTargets();if(!P.length)return null;
-  if(e.boss||SMART.includes(e.tier))return P.slice().sort((a,b)=>a.hp-b.hp)[0];return P[d(P.length)-1]}
+  return pickStrategy(e).pick(P)}
 export function foeTgt(){const C=S.combat,a=curActor();if(!C||!a||a.kind!=="foe")return null;let t=C.ai&&byId(C.ai.tgt);
   if(!t||t.dead||t.hp<=0){t=foePick(a);C.ai={tgt:t?t.id:null}}return t}
 /* after an enemy action: more actions -> new target, else end its turn automatically */

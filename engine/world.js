@@ -50,8 +50,8 @@ export function npcFor(f){const reg=S.region;let pool;const secHas=s=>NPCS.filte
 export function path(a,b){const dist={},prev={},Q=new Set(NODES);NODES.forEach(n=>dist[n]=Infinity);dist[a]=0;
   while(Q.size){let u=null;for(const n of Q)if(u===null||dist[n]<dist[u])u=n;Q.delete(u);if(dist[u]===Infinity)break;
     for(const[x,y,w,p]of EDGES){if(p&&!S.portal)continue;const v=x===u?y:y===u?x:null;if(v&&dist[u]+w<dist[v]){dist[v]=dist[u]+w;prev[v]=u}}}
-  if(!NODES.includes(a)||dist[b]===Infinity)return null;const route=[b];while(route[0]!==a)route.unshift(prev[route[0]]);return{days:dist[b],route}}
-export function travel(to,horse){const p=path(S.region,to);if(!p){hooks.toast("통로가 닫혀 있어 갈 수 없습니다.");return}let days=horse?Math.ceil(p.days/2):p.days;
+  /* 모르는 목적지(빈 값 등)는 null — 예전에는 경로 복원이 끝나지 않아 앱이 멈췄다 */if(!NODES.includes(a)||!NODES.includes(b)||dist[b]===Infinity)return null;const route=[b];while(route[0]!==a)route.unshift(prev[route[0]]);return{days:dist[b],route}}
+export function travel(to,horse){if(!to||to===S.region){hooks.toast("갈 곳을 고르세요.");return}const p=path(S.region,to);if(!p){hooks.toast("통로가 닫혀 있어 갈 수 없습니다.");return}let days=horse?Math.ceil(p.days/2):p.days;
   log(`🧭 여행 시작: ${S.region} → ${to} (${p.route.join(" → ")}) · ${days}일${horse?" (말)":""}`,{k:"이동",big:true});S.place="길 위";let rain=0;
   for(let i=1;i<=days&&i<60;i++){advance(1440,`여정 ${i}일째`);if(S.ev&&S.ev.name==="폭우"&&rain<3){days++;rain++;log("☔ 폭우로 이동이 절반 — 하루 더 걸린다",{k:"이동"})}}
   if(realmOf(S.region)==="인간계"&&realmOf(to)==="세계수"&&!S.elfPermit)log(`[GM] 엘프의 허락 없이 세계수에 들어가면 수호단의 추적을 받습니다.`,{k:"이동",gm:true});
