@@ -12,6 +12,9 @@ import {hooks} from "../state/hooks.js";
 import {log, logs} from "../state/log.js";
 import {S, commit, saveNow, snap} from "../state/store.js";
 import {COMBAT, SPEED} from "../config/rules.js";
+import {CONDITIONS} from "./registry.js";
+import {Combatant} from "./model.js";
+import {CONDITIONS_READY} from "./conditions.js";
 
 /* ================= COMBAT ================= */
 export function makeFoe(tier,name,o={}){const T=TIERS[tier]||TIERS.하급;const h=rollExpr(T.hp),s=rollExpr(T.spd);let hp=h.sum;if(o.boss)hp*=2;
@@ -25,14 +28,14 @@ export function npcToFoe(n){const num=s=>{const m=String(s||"").match(/\d+/);ret
   const hits=(String(n["무기·피해"]||n["공격 방식·피해"]||"").match(/공격 (\d)회/)||[])[1];
   const f=makeFoe(tier,`${n.이름}`);Object.assign(f,{npcId:n.id,hp:num(n.HP)||f.hp,hpMax:num(n.HP)||f.hpMax,atk:atk||f.atk,eva:num(n["회피 목표"])||f.eva,dmg,dr:num(n["피해 감소"]),speed:+n.속도||f.speed,attacks:+hits||1,
     canCounter:n.id[0]==="M"?["상급","정예","전설"].includes(g):(lv>=7&&!/비전투원/.test(n.특수||"")),roll:"인물 명부 수치",traits:n.특수||"",acts:+n["차례당 행동"]||1});if(/보스/.test(n.sec||"")||n.던전||n.탑)f.boss=true;return f}
-const canCounter=e=>e.kind==="pc"?!e.dead:!!e.canCounter;
+const canCounter=e=>Combatant.of(e).canCounter();
 export const curActor=()=>{const C=S.combat;if(!C)return null;const o=C.order[C.cur];return o?byId(o.id):null};
-export const side=e=>e.kind==="pc"?"pc":"foe";
+export const side=e=>Combatant.of(e).side;
 /** 속도 비교로 얻는 추가 행동 수 (rules_core.md 9장). 상대편 중 가장 빠른 쪽과 비교, 질풍은 기준이 낮다. 최대 SPEED.maxExtra. */
 export function extraActsFor(mySpeed,fastestOpp,gale){if(!fastestOpp)return 0;const r=mySpeed/fastestOpp;const th=gale?SPEED.galeRatios:SPEED.ratios;let n=0;th.forEach((t,i)=>{if(r>=t)n=i+1});return Math.min(SPEED.maxExtra,n)}
-function extraActs(e,P){const opp=P.filter(x=>side(x)!==side(e)&&x.hp>0);const f=Math.max(0,...opp.map(speedOf));return extraActsFor(speedOf(e),f,e.kind==="pc"&&e.stats.속도>=SPEED.galeStat)}
+function extraActs(e,P){const opp=P.filter(x=>side(x)!==side(e)&&x.hp>0);const f=Math.max(0,...opp.map(speedOf));const c=Combatant.of(e);return extraActsFor(c.speed(),f,c.hasGale())}
 export function startCombat(pcIds,foes){const P=[...pcIds.map(byId).filter(Boolean),...foes];S.foes=foes;
-  const rows=P.map(e=>({id:e.id,s:speedOf(e),fast:e.kind==="pc"&&e.stats.속도>=SPEED.firstStat[0]&&e.stats.속도<SPEED.firstStat[1]?0:1/* 선수 */,tb:d(20)}));
+  const rows=P.map(e=>({id:e.id,s:speedOf(e),fast:Combatant.of(e).firstOnTie()?0:1/* 선수 */,tb:d(20)}));
   rows.sort((a,b)=>b.s-a.s||a.fast-b.fast||a.tb-b.tb);
   const dup=new Set(rows.filter(x=>rows.some(y=>y!==x&&y.s===x.s)).map(x=>x.id));
   S.combat={round:1,order:rows.map(r=>({id:r.id,s:r.s,tb:dup.has(r.id)?r.tb:null})),cur:0,startT:S.t,pcs:pcIds,counter:null,defeated:[]};
@@ -50,12 +53,7 @@ export function nextTurn(){const C=S.combat;if(!C)return;let guard=0;
   if(!S.combat)return;beginTurn()}
 function endRound(){const C=S.combat;const L=[`🔁 라운드 ${C.round} 끝`];
   for(const e of [...S.pcs,...S.foes]){if(e.dead)continue;const p=[];
-    for(const c of [...(e.conds||[])]){
-      if(c.n==="출혈"&&e.hp>0){e.hp=Math.max(0,e.hp-1);p.push("출혈 −1")}
-      if(c.n==="중독"){const r=d(6);e.hp=Math.max(0,e.hp-r);c.r--;const s=soloResist(e,"신체",-2);p.push(`중독 −${r} · 몸 저항 ${s.txt}`);if(s.ok||c.r<=0){rmCond(e,"중독");p.push("중독 풀림")}}
-      if(c.n==="공포"){c.r--;const s=soloResist(e,"정신",0);p.push(`공포 저항 ${s.txt}`);if(s.ok||c.r<=0){rmCond(e,"공포");p.push("공포 풀림")}}
-      if(c.n==="기절"){c.r--;if(c.r<=0){rmCond(e,"기절");p.push("기절에서 깸")}}
-      if(c.n==="빈사"){c.r--;if(c.r<=0){rmCond(e,"빈사");if(e.kind==="pc"){e.dead=true;p.push("💀 사망 — 새 1레벨 캐릭터를 만드세요 (운명 포인트 3)")}else p.push("숨이 끊어짐")}else p.push(`빈사 남은 ${c.r}라운드`)}}
+    for(const c of [...(e.conds||[])]){const h=CONDITIONS.get(c.n);if(h&&h.onRoundEnd)p.push(...h.onRoundEnd(e,c))}/* 상태이상 효과는 engine/conditions.js 레지스트리 */
     if(e.hp<=0&&e.kind==="pc"&&!e.dead&&!has(e,"빈사"))p.push(dropTo0(e));
     if(p.length)L.push(`   ${e.name}: ${p.join(", ")} (HP ${Math.max(0,e.hp)}/${e.hpMax})`)}
   for(const o of S.objs)if(o.st==="on")o.idle=(o.idle||0)+1;
@@ -97,7 +95,7 @@ function attackOnce(A,ai,D,opt){const aParts=[...ai.parts];if(opt.aMod)aParts.pu
   if(o.win==="a"){const dm=withL("피해"+K,()=>rollDamage(A,ai,D,false,opt.manDmg));return{line:`${line0} → 명중 (${o.why}) · ${dm.txt} → ${D.name} HP ${D.hp}/${D.hpMax}${dm.note}${countSuccess(A,ai.skill)}`,hit:true,dmg:dm.dmg}}
   let line=`${line0} → 빗나감 (${o.why})${o.jb.crit?" · 완벽 회피 (다음 행동 유리)":""}${o.jb.fumble?" · 회피 대실패 (다음 회피 불리)":""}${o.ja.fumble?" · 💀 공격 대실패":""}`;
   if(o.jb.crit)D.advNext=true;if(o.jb.fumble)D.disEva=true;if(o.jb.ok)line+=countSuccess(D,"회피");
-  const melee=ai.type==="melee"||ai.type==="finesse";/* 잔상(민첩 15, 항상): 모든 반격 유리 + 원거리도 반격 가능 (skills.md 4장) */const zan=hasSS(D,"잔상");
+  const melee=ai.type==="melee"||ai.type==="finesse";/* 잔상(민첩 15, 항상): 모든 반격 유리 + 원거리도 반격 가능 (skills.md 4장) */const zan=Combatant.of(D).hasZanzo();
   if(!opt.counter&&(melee||(zan&&ai.type==="ranged"))&&o.jb.ok&&canCounter(D)&&D.hp>0&&!helpless(D))return{line:line+` · 🔄 반격 기회! ${A.name}의 차례가 끝난다`,counter:true,cAdv:o.jb.crit||zan};
   return{line,fumble:o.ja.fumble}}
 export function doAttack(aid,wi,did,opt={}){const A=byId(aid),D=byId(did);if(!A||!D)return;const ammo=A.kind==="pc"?ammoFor(A.weapons[wi]||A.weapons[0]):null;let stk=null;

@@ -569,6 +569,20 @@ const SETTINGS = {
   gachaFx: false       // 결과 연출(가챠 팝업) 기본 꺼짐 — 도구는 GM용이므로
 };
 
+/* ===== state/events.js ===== */
+// state/events.js — 상태: 이벤트 버스 (발행-구독).
+// 목적: 엔진·상태가 "무슨 일이 있었다"를 알리면, UI·확장 기능이 구독해서 반응한다. 엔진은 구독자를 모른다.
+// 의존: 없음. 공개: EventBus 클래스, bus(앱 전체 하나)
+// 현재 발행되는 이벤트: "log" (state/log.js, 인자: 기록 항목)
+class EventBus {
+  constructor() { this.subs = new Map(); }
+  /** 구독. 출력: 구독 해제 함수 */
+  on(type, fn) { if (!this.subs.has(type)) this.subs.set(type, new Set()); this.subs.get(type).add(fn); return () => this.subs.get(type).delete(fn); }
+  /** 발행. 구독자 오류는 다른 구독자·엔진에 번지지 않게 삼킨다. */
+  emit(type, payload) { for (const fn of this.subs.get(type) || []) { try { fn(payload); } catch (e) { console.warn("event " + type, e); } } }
+}
+const bus = new EventBus();
+
 /* ===== state/log.js ===== */
 // state/log.js — 상태: 진행 기록 추가.
 
@@ -576,9 +590,10 @@ const SETTINGS = {
 
 
 
+
 /* ================= LOG ================= */
 function log(txt,o={}){const e={id:newId(),gt:S.t,day:dayOf(S.t),hm:hm(S.t),rt:Date.now(),k:o.k||"기록",who:o.who||"",txt,dice:o.dice||null,vis:o.gm?"gm":"all",big:!!o.big};
-  S.log.push(e);if(S.log.length>SETTINGS.logLimit)S.log.splice(0,S.log.length-SETTINGS.logLimit);return e}
+  S.log.push(e);if(S.log.length>SETTINGS.logLimit)S.log.splice(0,S.log.length-SETTINGS.logLimit);bus.emit("log",e);return e}
 function logs(lines,o){for(const l of lines.filter(Boolean)){if(typeof l==="string")log(l,{...o,gm:o&&o.gm||/^\[GM/.test(l)});else log(l.t,{...o,...l})}}
 
 /* ===== engine/ai.js ===== */
@@ -625,8 +640,115 @@ const hooks={
 };
 function installHooks(impl){Object.assign(hooks,impl)}
 
+/* ===== engine/registry.js ===== */
+// engine/registry.js — 엔진: 확장 지점(레지스트리).
+// 목적: 새 상태이상·주문 종류·사건 종류·클래스 규칙을 "등록"만으로 추가한다 (개방-폐쇄 원칙).
+// 의존: 없음. 공개: Registry 클래스, CONDITIONS, SPELL_TYPES (각 모듈이 기본 항목을 등록한다)
+
+/** 이름 → 처리기 객체 표. 같은 이름을 다시 등록하면 덮어쓴다(설정·모드로 규칙 교체 가능). */
+class Registry {
+  /** @param {string} kind 표 이름 (오류 메시지용) */
+  constructor(kind) { this.kind = kind; this.map = new Map(); }
+  /** 처리기 등록. 출력: this (연쇄 호출용) */
+  register(name, handler) { this.map.set(name, handler); return this; }
+  /** 이름으로 찾기. 없으면 null */
+  get(name) { return this.map.get(name) || null; }
+  has(name) { return this.map.has(name); }
+  /** 등록된 이름 목록 */
+  names() { return [...this.map.keys()]; }
+}
+
+/** 상태이상 처리기: {onRoundEnd?(e, cond, ctx) → 로그 조각 배열} (rules_core.md 15장). engine/conditions.js가 채운다. */
+const CONDITIONS = new Registry("상태이상");
+/** 주문 종류 처리기: {resolve(ctx)} — engine/magic.js가 공격·범위·자동·상태·치유·지원을 등록한다. */
+const SPELL_TYPES = new Registry("주문 종류");
+
+/* ===== engine/model.js ===== */
+// engine/model.js — 엔진: 전투 참가자 객체 모델 (PC·적 다형성).
+// 목적: 저장 파일의 평범한 기록(JSON)을 그대로 두고, 그 위에 "행동하는 객체"를 씌운다.
+//   기록은 state(S.pcs / S.foes)에 그대로 있으므로 저장 호환이 유지되고, 규칙 분기(e.kind==="pc" ...)는 하위 클래스로 모인다.
+// 의존: config/rules(COMBAT, SPEED), character(파생 값 함수). 공개: Combatant, PcCombatant, FoeCombatant
+// 사용: const c = Combatant.of(rec); c.speed(); c.canCounter(); c.attack(0) …
+
+
+
+/** 전투 참가자 공통 기반. rec = 저장 기록(같은 객체를 직접 고친다). */
+class Combatant {
+  constructor(rec) { this.rec = rec; }
+  /** 기록 → 알맞은 하위 클래스 (PC면 PcCombatant, 아니면 FoeCombatant) */
+  static of(rec) { return rec.kind === "pc" ? new PcCombatant(rec) : new FoeCombatant(rec); }
+  get id() { return this.rec.id; }
+  get name() { return this.rec.name; }
+  /** 편: "pc" | "foe" */
+  get side() { return "foe"; }
+  /** 행동 가능? (기절·빈사·HP 0이 아니면) */
+  canAct() { return !helpless(this.rec) && !this.rec.dead; }
+  /** 순서·추가 행동에 쓰는 속도 (rules_core.md 9장) */
+  speed() { return speedOf(this.rec); }
+  /** 질풍(추가 행동 기준 완화)이 있는지 */
+  hasGale() { return false; }
+  /** 동점에서 먼저(선수) */
+  firstOnTie() { return false; }
+  /** 회피에 성공하면 반격할 수 있는지 (rules_core.md 10장) */
+  canCounter() { return false; }
+  /** 잔상: 원거리 반격 + 반격 유리 */
+  hasZanzo() { return false; }
+  /** 공격 정보 (목표값 부품, 피해 주사위 등) */
+  attack(wi = 0) { return atkInfo(this.rec, wi); }
+  /** 공격 행동 1회의 공격 수 */
+  attacks() { return attacksOf(this.rec); }
+  evasion() { return evaParts(this.rec); }
+  damageReduction() { return drOf(this.rec); }
+}
+
+/** 플레이어 캐릭터: 능력치 스킬(선수·질풍·잔상)과 반격 규칙이 적용된다. */
+class PcCombatant extends Combatant {
+  get side() { return "pc"; }
+  hasGale() { return this.rec.stats.속도 >= SPEED.galeStat; }
+  firstOnTie() { const v = this.rec.stats.속도; return v >= SPEED.firstStat[0] && v < SPEED.firstStat[1]; }
+  canCounter() { return !this.rec.dead; }
+  hasZanzo() { return hasSS(this.rec, "잔상"); }
+}
+
+/** 적·인물: 등급표 수치. 반격은 상급 이상(기록의 canCounter)만. */
+class FoeCombatant extends Combatant {
+  canCounter() { return !!this.rec.canCounter; }
+  /** 등급 기준으로 반격 가능 여부를 정할 때 (makeFoe 등) */
+  static tierCanCounter(tier) { return COMBAT.counterTiers.includes(tier); }
+}
+
+/* ===== engine/conditions.js ===== */
+// engine/conditions.js — 엔진: 상태이상의 라운드 끝 효과 (rules_core.md 15장, 12장 빈사).
+// 목적: 상태이상마다 처리기 객체를 CONDITIONS 레지스트리에 등록한다. 새 상태이상 = 여기 register 한 줄.
+// 의존: registry(CONDITIONS), character(rmCond), combat(soloResist), dice(d). 공개: 없음(등록만)
+// 처리기 계약: onRoundEnd(e, c) → 로그 조각 문자열 배열. e=대상, c=그 상태 기록 {n, r?(남은 라운드)}
+
+
+
+
+
+/** 등록 완료 표시 (combat.js가 이 모듈을 먼저 불러오게 하는 용도) */
+const CONDITIONS_READY = true;
+CONDITIONS
+  /** 출혈: 매 라운드 HP −1, 처치 전까지 */
+  .register("출혈", {onRoundEnd(e) { if (e.hp <= 0) return []; e.hp = Math.max(0, e.hp - 1); return ["출혈 −1"]; }})
+  /** 중독: 매 라운드 −1D6, 몸 저항(보통 −2) 성공 또는 3라운드 뒤 풀림 */
+  .register("중독", {onRoundEnd(e, c) { const r = d(6); e.hp = Math.max(0, e.hp - r); c.r--; const s = soloResist(e, "신체", -2);
+    const p = [`중독 −${r} · 몸 저항 ${s.txt}`]; if (s.ok || c.r <= 0) { rmCond(e, "중독"); p.push("중독 풀림"); } return p; }})
+  /** 공포: 매 라운드 정신 저항 성공 또는 지속 끝에 풀림 */
+  .register("공포", {onRoundEnd(e, c) { c.r--; const s = soloResist(e, "정신", 0); const p = [`공포 저항 ${s.txt}`];
+    if (s.ok || c.r <= 0) { rmCond(e, "공포"); p.push("공포 풀림"); } return p; }})
+  /** 기절: 1라운드 */
+  .register("기절", {onRoundEnd(e, c) { c.r--; if (c.r <= 0) { rmCond(e, "기절"); return ["기절에서 깸"]; } return []; }})
+  /** 빈사: 남은 라운드가 0이 되면 PC는 사망(새 1레벨 캐릭터), 적은 숨이 끊어짐 */
+  .register("빈사", {onRoundEnd(e, c) { c.r--; if (c.r > 0) return [`빈사 남은 ${c.r}라운드`]; rmCond(e, "빈사");
+    if (e.kind === "pc") { e.dead = true; return ["💀 사망 — 새 1레벨 캐릭터를 만드세요 (운명 포인트 3)"]; } return ["숨이 끊어짐"]; }});
+
 /* ===== engine/combat.js ===== */
 // engine/combat.js — 엔진: 전투 — 적 생성, 순서, 턴·라운드, 피해, 공격, 종료 (DOM 없음; 화면 갱신은 hooks).
+
+
+
 
 
 
@@ -653,14 +775,14 @@ function npcToFoe(n){const num=s=>{const m=String(s||"").match(/\d+/);return m?+
   const hits=(String(n["무기·피해"]||n["공격 방식·피해"]||"").match(/공격 (\d)회/)||[])[1];
   const f=makeFoe(tier,`${n.이름}`);Object.assign(f,{npcId:n.id,hp:num(n.HP)||f.hp,hpMax:num(n.HP)||f.hpMax,atk:atk||f.atk,eva:num(n["회피 목표"])||f.eva,dmg,dr:num(n["피해 감소"]),speed:+n.속도||f.speed,attacks:+hits||1,
     canCounter:n.id[0]==="M"?["상급","정예","전설"].includes(g):(lv>=7&&!/비전투원/.test(n.특수||"")),roll:"인물 명부 수치",traits:n.특수||"",acts:+n["차례당 행동"]||1});if(/보스/.test(n.sec||"")||n.던전||n.탑)f.boss=true;return f}
-const canCounter=e=>e.kind==="pc"?!e.dead:!!e.canCounter;
+const canCounter=e=>Combatant.of(e).canCounter();
 const curActor=()=>{const C=S.combat;if(!C)return null;const o=C.order[C.cur];return o?byId(o.id):null};
-const side=e=>e.kind==="pc"?"pc":"foe";
+const side=e=>Combatant.of(e).side;
 /** 속도 비교로 얻는 추가 행동 수 (rules_core.md 9장). 상대편 중 가장 빠른 쪽과 비교, 질풍은 기준이 낮다. 최대 SPEED.maxExtra. */
 function extraActsFor(mySpeed,fastestOpp,gale){if(!fastestOpp)return 0;const r=mySpeed/fastestOpp;const th=gale?SPEED.galeRatios:SPEED.ratios;let n=0;th.forEach((t,i)=>{if(r>=t)n=i+1});return Math.min(SPEED.maxExtra,n)}
-function extraActs(e,P){const opp=P.filter(x=>side(x)!==side(e)&&x.hp>0);const f=Math.max(0,...opp.map(speedOf));return extraActsFor(speedOf(e),f,e.kind==="pc"&&e.stats.속도>=SPEED.galeStat)}
+function extraActs(e,P){const opp=P.filter(x=>side(x)!==side(e)&&x.hp>0);const f=Math.max(0,...opp.map(speedOf));const c=Combatant.of(e);return extraActsFor(c.speed(),f,c.hasGale())}
 function startCombat(pcIds,foes){const P=[...pcIds.map(byId).filter(Boolean),...foes];S.foes=foes;
-  const rows=P.map(e=>({id:e.id,s:speedOf(e),fast:e.kind==="pc"&&e.stats.속도>=SPEED.firstStat[0]&&e.stats.속도<SPEED.firstStat[1]?0:1/* 선수 */,tb:d(20)}));
+  const rows=P.map(e=>({id:e.id,s:speedOf(e),fast:Combatant.of(e).firstOnTie()?0:1/* 선수 */,tb:d(20)}));
   rows.sort((a,b)=>b.s-a.s||a.fast-b.fast||a.tb-b.tb);
   const dup=new Set(rows.filter(x=>rows.some(y=>y!==x&&y.s===x.s)).map(x=>x.id));
   S.combat={round:1,order:rows.map(r=>({id:r.id,s:r.s,tb:dup.has(r.id)?r.tb:null})),cur:0,startT:S.t,pcs:pcIds,counter:null,defeated:[]};
@@ -678,12 +800,7 @@ function nextTurn(){const C=S.combat;if(!C)return;let guard=0;
   if(!S.combat)return;beginTurn()}
 function endRound(){const C=S.combat;const L=[`🔁 라운드 ${C.round} 끝`];
   for(const e of [...S.pcs,...S.foes]){if(e.dead)continue;const p=[];
-    for(const c of [...(e.conds||[])]){
-      if(c.n==="출혈"&&e.hp>0){e.hp=Math.max(0,e.hp-1);p.push("출혈 −1")}
-      if(c.n==="중독"){const r=d(6);e.hp=Math.max(0,e.hp-r);c.r--;const s=soloResist(e,"신체",-2);p.push(`중독 −${r} · 몸 저항 ${s.txt}`);if(s.ok||c.r<=0){rmCond(e,"중독");p.push("중독 풀림")}}
-      if(c.n==="공포"){c.r--;const s=soloResist(e,"정신",0);p.push(`공포 저항 ${s.txt}`);if(s.ok||c.r<=0){rmCond(e,"공포");p.push("공포 풀림")}}
-      if(c.n==="기절"){c.r--;if(c.r<=0){rmCond(e,"기절");p.push("기절에서 깸")}}
-      if(c.n==="빈사"){c.r--;if(c.r<=0){rmCond(e,"빈사");if(e.kind==="pc"){e.dead=true;p.push("💀 사망 — 새 1레벨 캐릭터를 만드세요 (운명 포인트 3)")}else p.push("숨이 끊어짐")}else p.push(`빈사 남은 ${c.r}라운드`)}}
+    for(const c of [...(e.conds||[])]){const h=CONDITIONS.get(c.n);if(h&&h.onRoundEnd)p.push(...h.onRoundEnd(e,c))}/* 상태이상 효과는 engine/conditions.js 레지스트리 */
     if(e.hp<=0&&e.kind==="pc"&&!e.dead&&!has(e,"빈사"))p.push(dropTo0(e));
     if(p.length)L.push(`   ${e.name}: ${p.join(", ")} (HP ${Math.max(0,e.hp)}/${e.hpMax})`)}
   for(const o of S.objs)if(o.st==="on")o.idle=(o.idle||0)+1;
@@ -725,7 +842,7 @@ function attackOnce(A,ai,D,opt){const aParts=[...ai.parts];if(opt.aMod)aParts.pu
   if(o.win==="a"){const dm=withL("피해"+K,()=>rollDamage(A,ai,D,false,opt.manDmg));return{line:`${line0} → 명중 (${o.why}) · ${dm.txt} → ${D.name} HP ${D.hp}/${D.hpMax}${dm.note}${countSuccess(A,ai.skill)}`,hit:true,dmg:dm.dmg}}
   let line=`${line0} → 빗나감 (${o.why})${o.jb.crit?" · 완벽 회피 (다음 행동 유리)":""}${o.jb.fumble?" · 회피 대실패 (다음 회피 불리)":""}${o.ja.fumble?" · 💀 공격 대실패":""}`;
   if(o.jb.crit)D.advNext=true;if(o.jb.fumble)D.disEva=true;if(o.jb.ok)line+=countSuccess(D,"회피");
-  const melee=ai.type==="melee"||ai.type==="finesse";/* 잔상(민첩 15, 항상): 모든 반격 유리 + 원거리도 반격 가능 (skills.md 4장) */const zan=hasSS(D,"잔상");
+  const melee=ai.type==="melee"||ai.type==="finesse";/* 잔상(민첩 15, 항상): 모든 반격 유리 + 원거리도 반격 가능 (skills.md 4장) */const zan=Combatant.of(D).hasZanzo();
   if(!opt.counter&&(melee||(zan&&ai.type==="ranged"))&&o.jb.ok&&canCounter(D)&&D.hp>0&&!helpless(D))return{line:line+` · 🔄 반격 기회! ${A.name}의 차례가 끝난다`,counter:true,cAdv:o.jb.crit||zan};
   return{line,fumble:o.ja.fumble}}
 function doAttack(aid,wi,did,opt={}){const A=byId(aid),D=byId(did);if(!A||!D)return;const ammo=A.kind==="pc"?ammoFor(A.weapons[wi]||A.weapons[0]):null;let stk=null;
@@ -773,6 +890,7 @@ function formulaTxt(base,label,parts,T){return`${label} ${base}`+parts.map(p=>` 
 
 
 
+
 /* ================= SPELLS ================= */
 function spellData(name){for(const fam in SPELLS)for(const g in SPELLS[fam])for(const s of SPELLS[fam][g]){const p=s.split("|");if(p[0]===name)return{name:p[0],type:p[1],dice:p[2],cond:p[3],desc:p[4],grade:+g,fam}}return null}
 function cantripDice(dice,lv){const n=lv>=17?4:lv>=11?3:lv>=5?2:1;return dice.replace(/^1D/,n+"D")}
@@ -790,17 +908,8 @@ function castSpell(cid,name,tids,opt={}){const A=byId(cid);const sp=spellData(na
   let manaUse=cost;if(x){if(j.crit)manaUse=MAGIC.critCost(cost);else if(!j.ok&&!j.fumble)manaUse=MAGIC.failCost(cost)}/* rules_core 11장 */
   const extra=j.crit&&sp.dice?1:0;
   const dmgRoll=()=>{const r=withL("효과",()=>rollExpr(dice,1,extra));let s=r.sum;let fire="";if(realmOf(S.region)==="마계"&&/화염|불|작열/.test(sp.name)){const f=d(6);s+=f;fire=` +화염 1D6[${f}]`}return{r,s,txt:diceTxt(r)+fire}};
-  if(sp.type==="공격"){for(const D of targets){if(helpless(D)){if(j.ok){const dm=dmgRoll();const res=applyDamage(D,dm.s,false);L.push(`   → ${D.name} (회피 없음) 피해 ${dm.txt} = ${res.v} · HP ${D.hp}/${D.hpMax}${res.note}`)}continue}
-      const ep=evaParts(D);const dT=target(ep.base,ep.parts);const b=d20(0);const o=opposed({r:x.r,t:T.t},{r:b.r,t:Math.max(1,dT.t-T.ov)});
-      if(o.win==="a"){const dm=dmgRoll();const res=applyDamage(D,dm.s,false);L.push(`   → vs ${D.name} 회피 ${showR(b)}/${dT.t} ${o.jb.ic} · 명중 · 피해 ${dm.txt} = ${res.v} · HP ${D.hp}/${D.hpMax}${res.note}`)}
-      else L.push(`   → vs ${D.name} 회피 ${showR(b)}/${dT.t} ${o.jb.ic} · 빗나감 (${o.why})`)}}
-  else if(sp.type==="범위"&&j.ok){const dm=dmgRoll();L.push(`   피해 ${dm.txt}`);for(const D of targets){const ep=evaParts(D);const dT=target(ep.base,ep.parts);const b=d20(0);const o=opposed({r:x.r,t:T.t},{r:b.r,t:Math.max(1,dT.t-T.ov)});
-      const v=o.win==="a"?dm.s:Math.floor(dm.s/2);const res=applyDamage(D,v,false);L.push(`   → ${D.name} 회피 ${showR(b)}/${dT.t} ${o.jb.ic} ${o.win==="a"?"전부":"절반"} ${res.v} · HP ${D.hp}/${D.hpMax}${res.note}`)}}
-  else if(sp.type==="자동"&&j.ok){for(const D of targets){const dm=dmgRoll();const res=applyDamage(D,dm.s,false);L.push(`   → ${D.name} 자동 명중 ${dm.txt} = ${res.v} · HP ${D.hp}/${D.hpMax}${res.note}`)}}
-  else if(sp.type==="상태"&&j.ok){const kind=/신체/.test(sp.desc)?"신체":/붙잡기/.test(sp.desc)?"붙잡기":"정신";for(const D of targets){const R=resistBase(D,kind);const rT=target(R.base,R.parts);const b=d20(0);const o=opposed({r:x.r,t:T.t},{r:b.r,t:Math.max(1,rT.t-T.ov)});
-      if(o.win==="a"){L.push(`   → ${D.name} ${kind} 저항 ${showR(b)}/${rT.t} ${o.jb.ic} · 걸림${sp.cond?" · "+addCond(D,sp.cond,sp.cond==="매혹"?A.id:0):" · "+sp.desc}`)}else L.push(`   → ${D.name} ${kind} 저항 ${showR(b)}/${rT.t} ${o.jb.ic} · 버텨 냄`)}}
-  else if(sp.type==="치유"&&j.ok){for(const D of targets){const r=withL("효과",()=>rollExpr(dice,1,extra));const b=D.hp;D.hp=Math.min(D.hpMax,D.hp+Math.max(1,r.sum));let n="";if(has(D,"빈사")){rmCond(D,"빈사");if(D.hp<1)D.hp=1;n=" · 빈사에서 깨어남"}if(sp.grade>=2&&rmCond(D,"골절"))n+=" · 골절 치료";L.push(`   → ${D.name} 회복 ${diceTxt(r)} · HP ${b}→${D.hp}/${D.hpMax}${n}`)}}
-  else if(j.ok){for(const D of targets){let n="";if(sp.cond)n=addCond(D,sp.cond);if(/저주 하나를 푼다/.test(sp.desc)&&rmCond(D,"저주"))n="저주 해제";if(/중독/.test(sp.desc)&&sp.name==="회복"){rmCond(D,"중독")||rmCond(D,"골절");n="중독·골절 하나 해제"}if(/HP 1로|안정/.test(sp.desc)&&has(D,"빈사")){rmCond(D,"빈사");D.hp=Math.max(1,D.hp);n="빈사에서 HP 1로"}L.push(`   → ${D.name}: ${sp.desc}${n?" · "+n:""}`)}if(!targets.length)L.push(`   효과: ${sp.desc}`)}
+  const st=SPELL_TYPES.get(sp.type)||SPELL_TYPES.get("지원");
+  if(st.always||j.ok)st.resolve({A,sp,T,x,j,targets,dice,extra,dmgRoll,L});/* 주문 종류별 효과는 아래 SPELL_TYPES 등록 참고 */
   if(j.crit&&x)L.push("   🌟 시전 대성공: 마나를 쓰지 않음, 피해 주사위 1개 추가 (또는 GM이 지속 2배로)");
   if(j.fumble){manaUse=MAGIC.fumbleCost(cost);L.push("   💀 시전 대실패: 마나를 모두 씀");if(sp.grade===5&&sp.dice){const r=rollExpr(sp.dice);const v=Math.floor(r.sum/2);A.hp=Math.max(0,A.hp-v);L.push(`   반동 피해 ${v} → HP ${A.hp}/${A.hpMax}`)}}
   A.mana-=manaUse;if(cost)L.push(`   🔷 마나 −${manaUse} → ${A.mana}/${A.manaMax}`);if(j.ok&&x)L[0]+=countSuccess(A,"주문 시전");
@@ -814,6 +923,30 @@ function startingSpells(e){const fam=SPFAM[e.cls];if(!fam)return"";const L=[];
   const n=START_SPELLS[e.cls]||0;const c1=SPELLS[fam][1].map(s=>s.split("|")[0]);const got=[];while(got.length<Math.min(n,6)){const r=d(6);if(!got.includes(c1[r-1]))got.push(c1[r-1])}e.spells=got;L.push(`1등급 주문 ${n}개: ${got.join(", ")}`);
   if(e.cls==="워락"&&!e.cantrips.includes("섬뜩한 화살")){e.cantrips.unshift("섬뜩한 화살")}return L.join(" · ")}
 SPELLS.비전[0].push("섬뜩한 화살|공격|1D10||워락의 계약 화살");
+
+/* ===== 주문 종류 처리기 (전략 패턴, rules_core.md 11장) =====
+ * 계약: resolve(ctx) — ctx={A:시전자, sp:주문 데이터, T:시전 목표값, x:시전 굴림, j:판정, targets, dice, extra, dmgRoll(), L:로그 배열}
+ * always:true 면 시전 판정 실패여도 호출된다(공격 주문은 굴림 자체로 회피와 대항). 새 종류 = SPELL_TYPES.register("이름",{resolve}) */
+/** 대상 회피와 대항할 때 쓰는 회피 목표값 (시전 쪽 압도를 뺀다) */
+const evaVs=(D,T)=>{const ep=evaParts(D);const dT=target(ep.base,ep.parts);return{dT,tB:Math.max(1,dT.t-T.ov)}};
+SPELL_TYPES
+  /** 공격: 대상마다 회피와 대항, 이기면 피해. 무력한 대상은 회피 없음 */
+  .register("공격",{always:true,resolve({A,T,x,j,targets,dmgRoll,L}){for(const D of targets){if(helpless(D)){if(j.ok){const dm=dmgRoll();const res=applyDamage(D,dm.s,false);L.push(`   → ${D.name} (회피 없음) 피해 ${dm.txt} = ${res.v} · HP ${D.hp}/${D.hpMax}${res.note}`)}continue}
+      const{dT,tB}=evaVs(D,T);const b=d20(0);const o=opposed({r:x.r,t:T.t},{r:b.r,t:tB});
+      if(o.win==="a"){const dm=dmgRoll();const res=applyDamage(D,dm.s,false);L.push(`   → vs ${D.name} 회피 ${showR(b)}/${dT.t} ${o.jb.ic} · 명중 · 피해 ${dm.txt} = ${res.v} · HP ${D.hp}/${D.hpMax}${res.note}`)}
+      else L.push(`   → vs ${D.name} 회피 ${showR(b)}/${dT.t} ${o.jb.ic} · 빗나감 (${o.why})`)}}})
+  /** 범위: 피해 한 번 굴림, 대상마다 회피 대항 — 회피가 이기면 절반 */
+  .register("범위",{resolve({T,x,targets,dmgRoll,L}){const dm=dmgRoll();L.push(`   피해 ${dm.txt}`);for(const D of targets){const{dT,tB}=evaVs(D,T);const b=d20(0);const o=opposed({r:x.r,t:T.t},{r:b.r,t:tB});
+      const v=o.win==="a"?dm.s:Math.floor(dm.s/2);const res=applyDamage(D,v,false);L.push(`   → ${D.name} 회피 ${showR(b)}/${dT.t} ${o.jb.ic} ${o.win==="a"?"전부":"절반"} ${res.v} · HP ${D.hp}/${D.hpMax}${res.note}`)}}})
+  /** 자동: 대상마다 자동 명중 (마법 화살 등) */
+  .register("자동",{resolve({targets,dmgRoll,L}){for(const D of targets){const dm=dmgRoll();const res=applyDamage(D,dm.s,false);L.push(`   → ${D.name} 자동 명중 ${dm.txt} = ${res.v} · HP ${D.hp}/${D.hpMax}${res.note}`)}}})
+  /** 상태: 시전 굴림 vs 대상 저항(6장) — 이기면 상태이상 */
+  .register("상태",{resolve({A,sp,T,x,targets,L}){const kind=/신체/.test(sp.desc)?"신체":/붙잡기/.test(sp.desc)?"붙잡기":"정신";for(const D of targets){const R=resistBase(D,kind);const rT=target(R.base,R.parts);const b=d20(0);const o=opposed({r:x.r,t:T.t},{r:b.r,t:Math.max(1,rT.t-T.ov)});
+      if(o.win==="a"){L.push(`   → ${D.name} ${kind} 저항 ${showR(b)}/${rT.t} ${o.jb.ic} · 걸림${sp.cond?" · "+addCond(D,sp.cond,sp.cond==="매혹"?A.id:0):" · "+sp.desc}`)}else L.push(`   → ${D.name} ${kind} 저항 ${showR(b)}/${rT.t} ${o.jb.ic} · 버텨 냄`)}}})
+  /** 치유: 회복 굴림, 빈사에서 깨움, 2등급 이상은 골절 치료 */
+  .register("치유",{resolve({sp,dice,extra,targets,L}){for(const D of targets){const r=withL("효과",()=>rollExpr(dice,1,extra));const b=D.hp;D.hp=Math.min(D.hpMax,D.hp+Math.max(1,r.sum));let n="";if(has(D,"빈사")){rmCond(D,"빈사");if(D.hp<1)D.hp=1;n=" · 빈사에서 깨어남"}if(sp.grade>=2&&rmCond(D,"골절"))n+=" · 골절 치료";L.push(`   → ${D.name} 회복 ${diceTxt(r)} · HP ${b}→${D.hp}/${D.hpMax}${n}`)}}})
+  /** 지원(그 밖의 모든 종류): 설명대로 효과, 상태 부여·해제 */
+  .register("지원",{resolve({sp,targets,L}){for(const D of targets){let n="";if(sp.cond)n=addCond(D,sp.cond);if(/저주 하나를 푼다/.test(sp.desc)&&rmCond(D,"저주"))n="저주 해제";if(/중독/.test(sp.desc)&&sp.name==="회복"){rmCond(D,"중독")||rmCond(D,"골절");n="중독·골절 하나 해제"}if(/HP 1로|안정/.test(sp.desc)&&has(D,"빈사")){rmCond(D,"빈사");D.hp=Math.max(1,D.hp);n="빈사에서 HP 1로"}L.push(`   → ${D.name}: ${sp.desc}${n?" · "+n:""}`)}if(!targets.length)L.push(`   효과: ${sp.desc}`)}});
 
 /* ===== engine/growth.js ===== */
 // engine/growth.js — 엔진: 경험치, 레벨 업, 휴식 (DOM 없음).
