@@ -4,7 +4,7 @@ import {sg} from "./util.js";
 import {CHECK} from "../config/rules.js";
 
 /* manual dice: MQ = {label:[values]} filled from the "직접 입력" window; d() under label DLBL takes the next value */
-let MQ=null,DLBL="",MQHIT=0;
+let MQ=null,DLBL="",MQHIT=0,REC=null,REPLAY=false;
 /* 난수 원천. 기본은 crypto(편향 없는 정수). 테스트는 setRng(seeded(n))로 바꿔 결과를 재현한다. rng()는 [0,1) 실수를 돌려준다. */
 let RNG=null;
 /** 난수 원천을 바꾼다. 입력: ()=>[0,1) 함수 또는 null(기본 crypto 복귀). 출력: 이전 원천. */
@@ -13,7 +13,11 @@ export function setRng(f){const o=RNG;RNG=f||null;return o}
 export function seeded(seed){let a=seed>>>0;return()=>{a=a+0x6D2B79F5>>>0;let t=a;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296}}
 function rawDie(s){if(RNG)return Math.min(s,Math.floor(RNG()*s)+1);const a=new Uint32Array(1);const lim=Math.floor(0x100000000/s)*s;let x;do{crypto.getRandomValues(a);x=a[0]}while(x>=lim);return x%s+1}
 /** s면체 주사위 1개. "직접 입력" 큐(MQ)에 현재 라벨 값이 있으면 그 값을 먼저 쓴다. */
-export function d(s){s=Math.max(1,Math.floor(s));if(MQ&&DLBL&&MQ[DLBL]&&MQ[DLBL].length){const v=MQ[DLBL].shift();if(v>=1&&v<=s){MQHIT++;return v}}return rawDie(s)}
+export function d(s){s=Math.max(1,Math.floor(s));let v=null;if(MQ&&(DLBL||REPLAY)&&MQ[DLBL]&&MQ[DLBL].length){const q=MQ[DLBL].shift();if(q>=1&&q<=s){if(!REPLAY)MQHIT++;v=q}}if(v==null)v=rawDie(s);if(REC)REC.push({l:DLBL,v});return v}
+/** f를 실행하며 굴린 눈을 모두 기록한다 ({l:라벨,v:눈}). 이미 기록 중이면 바깥 기록에 이어 붙인다. 출력: {out, rec} */
+export function recordRolls(f){if(REC)return{out:f(),rec:null};REC=[];try{const out=f();return{out,rec:REC}}finally{REC=null}}
+/** 기록(rec)을 다시 재생하며 f 실행. skip 라벨의 눈만 새로 굴린다 (운명 포인트 다시 굴림, rules_core 8장). 재생 값은 (실물)로 표시하지 않는다. */
+export function replayRolls(rec,skip,f){const Q={};for(const x of rec||[])if(x.l!==skip)(Q[x.l]=Q[x.l]||[]).push(x.v);const om=MQ,or=REPLAY;MQ=Q;REPLAY=true;try{return f()}finally{MQ=om;REPLAY=or}}
 export const pick=a=>a[d(a.length)-1];
 export const range=(rows,n)=>rows.find(r=>n<=r[0])||rows[rows.length-1];
 const d100=()=>d(100);

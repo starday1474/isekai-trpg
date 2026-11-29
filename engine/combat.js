@@ -2,15 +2,17 @@
 import {TIERS} from "../data/base.js";
 import {TIER_XP, lvGrade} from "../data/classes.js";
 import {foePick} from "./ai.js";
-import {RESIST, addCond, ammoFor, ammoStack, atkInfo, attacksOf, autoMods, avgLv, byId, condTxt, countSuccess, drOf, evaParts, has, hasSS, helpless, physRed, resistBase, rmCond, speedOf, statSkills} from "./character.js";
-import {d, d20, diceTxt, fmtT, judge, newId, opposed, rollExpr, rs, showR, target, withL} from "./dice.js";
+import {RESIST, addCond, ammoFor, ammoStack, atkInfo, attacksOf, autoAdv, autoMods, avgLv, byId, condTxt, countSuccess, drOf, evaParts, has, hasSS, helpless, physRed, resistBase, rmCond, speedOf, statSkills} from "./character.js";
+import {d, d20, diceTxt, fmtT, judge, newId, opposed, recordRolls, replayRolls, rollExpr, rs, showR, target, withL} from "./dice.js";
 import {giveXP} from "./growth.js";
 import {clockTxt} from "./time.js";
 import {sg} from "./util.js";
 import {advance, realmOf} from "./world.js";
 import {hooks} from "../state/hooks.js";
 import {log, logs} from "../state/log.js";
-import {S, commit, saveNow, snap} from "../state/store.js";
+import {S, commit, saveNow, setS, snap} from "../state/store.js";
+import {SETTINGS} from "../config/settings.js";
+import {CRITFX, ROMAN} from "../data/rules.js";
 import {COMBAT, SPEED} from "../config/rules.js";
 import {CONDITIONS} from "./registry.js";
 import {Combatant} from "./model.js";
@@ -27,7 +29,9 @@ export function npcToFoe(n){const num=s=>{const m=String(s||"").match(/\d+/);ret
   const as=String(n["공격 목표"]||"");const ov=as.match(/19\(압도 (\d+)\)/);const nums=(as.match(/\d+/g)||[]).map(Number);const atk=ov?19+ +ov[1]:nums.length?Math.max(...nums):0;
   const hits=(String(n["무기·피해"]||n["공격 방식·피해"]||"").match(/공격 (\d)회/)||[])[1];
   const f=makeFoe(tier,`${n.이름}`);Object.assign(f,{npcId:n.id,hp:num(n.HP)||f.hp,hpMax:num(n.HP)||f.hpMax,atk:atk||f.atk,eva:num(n["회피 목표"])||f.eva,dmg,dr:num(n["피해 감소"]),speed:+n.속도||f.speed,attacks:+hits||1,
-    canCounter:n.id[0]==="M"?["상급","정예","전설"].includes(g):(lv>=7&&!/비전투원/.test(n.특수||"")),roll:"인물 명부 수치",traits:n.특수||"",acts:+n["차례당 행동"]||1});if(/보스/.test(n.sec||"")||n.던전||n.탑)f.boss=true;return f}
+    canCounter:n.id[0]==="M"?["상급","정예","전설"].includes(g):(lv>=7&&!/비전투원/.test(n.특수||"")),roll:"인물 명부 수치",traits:n.특수||"",acts:+n["차례당 행동"]||1});if(/보스/.test(n.sec||"")||n.던전||n.탑)f.boss=true;
+  /* 저항 = 스탯 + 관련 스킬 등급 (rules_core 6장 표). 회피 저항은 명부의 회피 목표값 */const sk=k=>{const m=String(n.스킬||"").match(new RegExp(k+"\\s*([IV]+)"));return m?Math.max(0,ROMAN.indexOf(m[1])):0};
+  if(n.체력&&n.지혜&&n.힘)f.res={신체:num(n.체력)+sk("인내"),정신:num(n.지혜)+sk("통찰"),회피:f.eva,붙잡기:num(n.힘)+sk("운동")};return f}
 const canCounter=e=>Combatant.of(e).canCounter();
 export const curActor=()=>{const C=S.combat;if(!C)return null;const o=C.order[C.cur];return o?byId(o.id):null};
 export const side=e=>Combatant.of(e).side;
@@ -42,6 +46,7 @@ export function startCombat(pcIds,foes){const P=[...pcIds.map(byId).filter(Boole
   const L=[`⚔️ 전투 시작! (${clockTxt()})`];
   for(const f of foes)L.push({t:`👹 ${f.name} (${f.tier}${f.boss?" 보스":""}) · ${f.roll}`,gm:true});
   L.push(`⏱️ 순서: `+S.combat.order.map(o=>{const e=byId(o.id);return`${e.kind==="foe"&&e.hidden&&!hooks.isGM()?"?":e.name}(${o.s}${o.tb!=null?`, 동점 1D20[${o.tb}]`:""})`}).join(" → "));
+  L.push({t:`ℹ️ 순서는 전투 시작 때 정한다. 판금 착용·레벨 업 등으로 속도가 바뀌면 순서는 다음 전투부터 반영`,gm:true});
   logs(L,{k:"전투"});beginTurn();commit()}
 function beginTurn(){const C=S.combat;const o=C.order[C.cur];const e=byId(o.id);if(!e)return;const P=C.order.map(x=>byId(x.id)).filter(Boolean);
   const ex=extraActs(e,P);C.acts=(e.kind==="foe"?Math.max(1,e.acts||1):1)+ex;C.ex=ex;C.move=1;C.bonus=1;C.counter=null;C.used=[];
@@ -61,7 +66,7 @@ function endRound(){const C=S.combat;const L=[`🔁 라운드 ${C.round} 끝`];
   C.round++;logs(L,{k:"전투"});
   const fl=S.foes.filter(f=>f.hp>0).length,pl=S.pcs.filter(p=>C.pcs.includes(p.id)&&!p.dead&&p.hp>0).length;
   if(!fl||!pl)log(`🏁 ${!fl?"적이 모두 쓰러졌다":"일행이 모두 쓰러졌다"} — 전투 종료를 누르세요`,{k:"전투",big:true})}
-export function soloResist(e,kind,diff){if(e.kind!=="pc"){const r=d(20);const T=target(+e.eva,[{l:"난이도",v:diff,kind:"adj"}]);const j=judge(r,T.t);return{ok:j.ok,txt:`[${r}]/${T.t}${j.ic}`}}
+export function soloResist(e,kind,diff){if(e.kind!=="pc"){const r=d(20);const T=target(resistBase(e,kind).base,[{l:"난이도",v:diff,kind:"adj"}]);const j=judge(r,T.t);return{ok:j.ok,txt:`[${r}]/${T.t}${j.ic}`}}
   const R=resistBase(e,kind);const st=RESIST[kind][0];const P=[...R.parts,{l:"난이도",v:diff,kind:"adj"},...autoMods(e,st,RESIST[kind][1],{resist:true}).filter(m=>m.on)];const T=target(R.base,P);
   const adv=kind==="정신"&&has(e,"공포")?-1:0;const x=d20(adv);const j=judge(x.r,T.t);if(j.ok)countSuccess(e,RESIST[kind][1]);return{ok:j.ok,j,txt:`${showR(x)}/${T.t}${j.ic}`}}
 function dropTo0(e){if(e.kind!=="pc"){return`${e.name} 쓰러짐`}
@@ -89,7 +94,7 @@ function attackOnce(A,ai,D,opt){const aParts=[...ai.parts];if(opt.aMod)aParts.pu
     return{line:`${head} ${ja.fumble?"💀 대실패":"❌ 빗나감"}`,fumble:ja.fumble}}
   const ep=evaParts(D);const dParts=[...ep.parts];if(opt.dMod)dParts.push({l:"보정",v:opt.dMod,kind:"adj"});if(D.throwFail){dParts.push({l:"몸 던지기 실패",v:-2,kind:"adj"});D.throwFail=false}
   if(D.kind==="pc")autoMods(D,"민첩","회피",{}).forEach(m=>m.on&&dParts.push(m));
-  const dT=target(ep.base,dParts);const dAdv=(opt.dAdv||0)+(D.disEva?-1:0);/* 완벽 회피의 유리는 "다음 행동"에만 (회피는 행동 아님) */D.disEva=false;
+  const dT=target(ep.base,dParts);/* 규칙상 회피 불리 (회피 대실패 후, 다룰 수 없는 갑옷 — rules_core 10장) */const dAdv=(opt.dAdv||0)+autoAdv(D,{evade:true}).reduce((a,x)=>a+x.v,0);/* 완벽 회피의 유리는 "다음 행동"에만 (회피는 행동 아님) */D.disEva=false;
   /* 압도는 양쪽 모두 상대 목표값을 낮춘다 (rules_core 3·6장) */const tA=Math.max(1,aT.t-dT.ov),tB=Math.max(1,dT.t-aT.ov);const b=withL("회피"+K,()=>d20(Math.sign(dAdv),opt.manD));const o=opposed({r:a.r,t:tA},{r:b.r,t:tB});
   const line0=`${head} ${o.ja.ic} vs ${D.name} 회피 ${showR(b)}/${tB} ${o.jb.ic}`;
   if(o.win==="a"){const dm=withL("피해"+K,()=>rollDamage(A,ai,D,false,opt.manDmg));return{line:`${line0} → 명중 (${o.why}) · ${dm.txt} → ${D.name} HP ${D.hp}/${D.hpMax}${dm.note}${countSuccess(A,ai.skill)}`,hit:true,dmg:dm.dmg}}
@@ -98,8 +103,27 @@ function attackOnce(A,ai,D,opt){const aParts=[...ai.parts];if(opt.aMod)aParts.pu
   const melee=ai.type==="melee"||ai.type==="finesse";/* 잔상(민첩 15, 항상): 모든 반격 유리 + 원거리도 반격 가능 (skills.md 4장) */const zan=Combatant.of(D).hasZanzo();
   if(!opt.counter&&(melee||(zan&&ai.type==="ranged"))&&o.jb.ok&&canCounter(D)&&D.hp>0&&!helpless(D))return{line:line+` · 🔄 반격 기회! ${A.name}의 차례가 끝난다`,counter:true,cAdv:o.jb.crit||zan};
   return{line,fumble:o.ja.fumble}}
-export function doAttack(aid,wi,did,opt={}){const A=byId(aid),D=byId(did);if(!A||!D)return;const ammo=A.kind==="pc"?ammoFor(A.weapons[wi]||A.weapons[0]):null;let stk=null;
-  if(ammo){stk=ammoStack(A,ammo);if(!stk||stk.q<=0){hooks.toast(`${A.name}: ${ammo}이(가) 없어 ${(A.weapons[wi]||A.weapons[0]).n}을(를) 쏠 수 없습니다. 다른 무기를 고르거나 ${ammo}을(를) 구하세요.`,4000);return}}
+/** 반격에 쓸 무기 번호: 첫 근접 무기, 없으면 -1(맨손). 반격은 근접 공격이다 (rules_core 10장, 잔상도 "파고들어"). */
+export function counterWeapon(e){if(!e||e.kind!=="pc")return 0;return e.weapons.findIndex(w=>w.type!=="ranged"&&w.type!=="spell")}
+/** 공격 굴림의 규칙상 유리·불리 제안 (공포·무거운 무기·다룰 수 없는 갑옷). 완벽 회피 후 유리는 doAttack이 따로 더하므로 뺀다. GM이 끌 수 있게 UI에서 체크박스로 보인다. */
+export function atkAdvSuggest(A,wi){const ai=atkInfo(A,wi);return autoAdv(A,{attack:true,heavy:ai.heavy}).filter(x=>x.l!=="완벽 회피 후 유리")}
+/** 공격 대성공(c)·대실패(f) 사건 예시 3개 (rules_core 5장 "GM이 한 구절로 밝힌다") */
+export function fxSuggest(k){const pool=[...(CRITFX.전투[k]||[])];const o=[];while(o.length<3&&pool.length)o.push(pool.splice(d(pool.length)-1,1)[0]);return o}
+/** 공격 행동 1회 (추가 공격 포함). 굴린 눈을 기록해 운명 포인트 다시 굴림(fateReroll)에 쓴다. 출력: 로그 줄 배열 + res/A/D/chain/rolls/pre/args */
+export function doAttack(aid,wi,did,opt={}){const pre=S?JSON.stringify(S):null;const {out,rec}=recordRolls(()=>attackAction(aid,wi,did,opt));
+  if(out&&rec){out.rolls=rec;out.pre=pre;out.args=[aid,wi,did,opt];out.fated=opt._fated||[]}return out}
+/** 운명 포인트로 굴림 하나(label: "명중k"·"회피k")를 다시 굴린다 (rules_core 8장). 굴림 주인이 PC이고 운명 포인트가 있어야 한다.
+ *  공격 직전 상태로 되돌린 뒤 나머지 눈은 그대로 재생하고 그 굴림만 새로 굴린다 — 두 번째 결과로 확정. 출력: 새 결과(L) 또는 null */
+export function fateReroll(L,label){if(!L||!L.rolls||!L.pre||(L.fated||[]).includes(label))return null;
+  if(!L.rolls.some(x=>x.l===label))return null;
+  const own=/^명중/.test(label)?L.A:/^회피/.test(label)?L.D:null;const P=own&&byId(own);if(!P||P.kind!=="pc"||!(P.fate>0))return null;
+  const [aid,wi,did,opt]=L.args;setS(JSON.parse(L.pre));const P2=byId(own);P2.fate--;
+  log(`🎲 ${P2.name} 운명 포인트 사용 → ${label} 다시 굴림 (남은 ${P2.fate})`,{k:"전투"});
+  const out=replayRolls(L.rolls,label,()=>doAttack(aid,wi,did,{...opt,_fated:[...(L.fated||[]),label]}));
+  if(out){out.fated=[...(L.fated||[]),label];/* 다음 다시 굴림은 이 결과 직전(=운명 포인트를 쓴 상태)에서 */}return out}
+function attackAction(aid,wi,did,opt){const A=byId(aid),D=byId(did);if(!A||!D)return;const W=A.kind==="pc"&&wi!==-1?(A.weapons[wi]||A.weapons[0]):null;const ammo=W?ammoFor(W):null;let stk=null;
+  if(ammo){stk=ammoStack(A,ammo);if(!stk||stk.q<=0){hooks.toast(`${A.name}: ${ammo}이(가) 없어 ${W.n}을(를) 쏠 수 없습니다. 다른 무기를 고르거나 ${ammo}을(를) 구하세요.`,4000);
+    if(opt.counter&&S.combat&&S.combat.counter){S.combat.counter=null;log(`🔄 ${A.name}: ${ammo}이(가) 없어 반격하지 못했다`,{k:"전투"})}return}}
   snap();const C=S.combat;const ai=atkInfo(A,wi);
   if(A.kind==="pc"&&ai.type!=="ranged"&&ai.type!=="spell"&&opt.power){const ps=statSkills(A).find(x=>x.stat==="힘");if(ps&&ps.n!=="대지 가르기"){ai.parts.push({l:ps.n,v:-2,kind:"adj"});ai.bonusDie=ps.n==="강타"?"1D4":"1D8";ai.bonusLbl=ps.n}}
   const n=opt.counter?(C&&C.counter?C.counter.n:attacksOf(A)):attacksOf(A)+(opt.flurry?1:0);const L=[];const RS=[];let countered=null;
@@ -110,7 +134,8 @@ export function doAttack(aid,wi,did,opt={}){const A=byId(aid),D=byId(did);if(!A|
   if(C&&!opt.counter){C.acts=Math.max(0,C.acts-1);if(countered){C.acts=0;C.move=0;C.bonus=0;C.counter={by:D.id,vs:A.id,adv:countered.cAdv,n:attacksOf(D)}}}
   if(C&&opt.counter)C.counter=null;
   L.res=RS;L.A=A.id;L.D=D.id;L.counterAtk=!!opt.counter;
-  if(C&&countered&&D.kind==="foe"&&!opt.counter){const L2=doAttack(D.id,0,A.id,{noEvade:true,counter:true,aAdv:countered.cAdv?1:0});L.chain=L2}
+  /* 적 반격도 GM이 고른다 (rules_core 10장 "원하지 않으면 반격하지 않아도 된다"). 설정 autoFoeCounter=true면 즉시 실행 */
+  if(countered&&D.kind==="foe"&&!opt.counter&&(!C||SETTINGS.autoFoeCounter)){const L2=attackAction(D.id,0,A.id,{noEvade:true,counter:true,aAdv:countered.cAdv?1:0});L.chain=L2}
   saveNow();hooks.render();return L}
 export function endCombat(opt={}){const C=S.combat;if(!C)return;snap();const rounds=C.round;const defeated=S.foes.filter(f=>f.hp<=0||opt.allXp);
   const xp=defeated.reduce((a,f)=>a+(f.xp||0),0);const got=S.pcs.filter(p=>C.pcs.includes(p.id)&&!p.dead);

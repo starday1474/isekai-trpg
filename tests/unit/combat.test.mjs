@@ -5,6 +5,7 @@ import {S} from "../../state/store.js";
 import {doAttack, startCombat, nextTurn, applyDamage} from "../../engine/combat.js";
 import {setRng} from "../../engine/dice.js";
 import {fresh, faces, always, pc, foe} from "./helpers.mjs";
+import {SETTINGS} from "../../config/settings.js";
 
 const D20 = v => ({v, s:20}), D8 = v => ({v, s:8}), D6 = v => ({v, s:6}), D4 = v => ({v, s:4});
 function setup(pcs, foes) { fresh(); S.pcs.push(...pcs); S.foes.push(...foes); }
@@ -51,7 +52,8 @@ test("회피 쪽 압도도 공격 목표값을 낮춘다 (압도는 대항의 �
   faces(D20(9), D20(20)); // 공격 9 > 7 실패, 회피 대실패 → 둘 다 실패 → 지키는 쪽
   assert.ok(!res(doAttack(F.id, 0, D.id))[0].hit);
 });
-test("근접 공격을 피하면 반격: 공격자 차례가 끝나고 상급 적은 즉시 반격", () => {
+test("근접 공격을 피하면 반격: 공격자 차례가 끝나고 상급 적은 반격 (autoFoeCounter 설정 시 즉시)", t => {
+  SETTINGS.autoFoeCounter = true; t.after(() => { SETTINGS.autoFoeCounter = false; });
   const A = pc({stats:{속도:20}}), F = foe({speed:5, canCounter:true, eva:12}); setup([A], [F]);
   always(10); startCombat([A.id], [F]); assert.equal(S.combat.order[0].id, A.id);
   assert.equal(S.combat.acts, 1 + 3, "속도 4배 → 추가 행동 +3");

@@ -1,6 +1,6 @@
 // engine/magic.js — 엔진: 주문 데이터, 시전, 습득 (DOM 없음).
 import {SPELLS, SPFAM, SPGRADE, START_SPELLS} from "../data/rules.js";
-import {addCond, autoMods, byId, castBase, casterType, countSuccess, evaParts, has, helpless, resistBase, rmCond, topGrade} from "./character.js";
+import {addCond, armorOk, autoMods, byId, castBase, casterType, countSuccess, evaParts, has, helpless, resistBase, rmCond, topGrade} from "./character.js";
 import {formulaTxt} from "./check.js";
 import {applyDamage} from "./combat.js";
 import {d, d20, diceTxt, fmtT, judge, opposed, rollExpr, showR, target, withL} from "./dice.js";
@@ -16,9 +16,11 @@ import {SPELL_TYPES} from "./registry.js";
 export function spellData(name){for(const fam in SPELLS)for(const g in SPELLS[fam])for(const s of SPELLS[fam][g]){const p=s.split("|");if(p[0]===name)return{name:p[0],type:p[1],dice:p[2],cond:p[3],desc:p[4],grade:+g,fam}}return null}
 export function cantripDice(dice,lv){const n=lv>=17?4:lv>=11?3:lv>=5?2:1;return dice.replace(/^1D/,n+"D")}
 export function knownSpells(e){return[...e.cantrips,...e.spells].map(spellData).filter(Boolean)}
-export function castSpell(cid,name,tids,opt={}){const A=byId(cid);const sp=spellData(name);if(!A||!sp)return;snap();const C=S.combat;const L=[];
+/** 주문 시전. opt: {adv, man, mod, force}. 다룰 수 없는 갑옷이면 시전하지 않고 {blocked:"armor"}를 돌려준다 (rules_core 10장) — GM이 확인하면 force:true로 강행. */
+export function castSpell(cid,name,tids,opt={}){const A=byId(cid);const sp=spellData(name);if(!A||!sp)return;const C=S.combat;const L=[];
   const cost=SPGRADE[sp.grade][0];if(A.mana<cost){hooks.toast("마나가 모자랍니다.");return}
-  if(A.armor!=="없음"&&!["바드","클레릭","드루이드","팔라딘","레인저","워락"].includes(A.cls)&&A.armor!=="가죽"){}
+  if(!armorOk(A)&&!opt.force)return{blocked:"armor",msg:`${A.name}은(는) 다룰 수 없는 갑옷(${A.armor}${A.shield?"·방패":""})을 입어 주문을 쓸 수 없습니다 (rules_core 10장).`};
+  snap();if(!armorOk(A))L.push(`   ⚠️ [GM 강행] 다룰 수 없는 갑옷을 입고 시전`);
   const cb=castBase(A);const ctx={divine:sp.fam==="신성",nature:sp.fam==="자연"};const P=[...cb.parts,{l:`${sp.grade}등급`,v:SPGRADE[sp.grade][1],kind:"adj"},...autoMods(A,cb.stat,"주문 시전",ctx).filter(m=>m.on)];
   if(opt.mod)P.push({l:"보정",v:opt.mod,kind:"adj"});const T=target(cb.base,P);const ft=formulaTxt(cb.base,cb.stat,P,T);
   const targets=tids.map(byId).filter(Boolean);let dice=sp.dice||"";if(sp.grade===0&&dice)dice=cantripDice(dice,A.lv);dice=dice.replace("+M",(sMod(A.stats[cb.stat])>=0?"+":"")+sMod(A.stats[cb.stat]));
@@ -27,12 +29,13 @@ export function castSpell(cid,name,tids,opt={}){const A=byId(cid);const sp=spell
   if(sp.type==="공격"||sp.type==="범위"||sp.type==="상태"){x=withL("시전",()=>d20(opt.adv,opt.man));j=judge(x.r,T.t)}
   L.push(`✨ ${A.name} ${sp.name} (${sp.grade?sp.grade+"등급":"소마법"}·${sp.type}) ${x?`${showR(x)}/${fmtT(T)} ${j.ic} ${j.label}`:"판정 없음"}\n   ${ft}`);
   let manaUse=cost;if(x){if(j.crit)manaUse=MAGIC.critCost(cost);else if(!j.ok&&!j.fumble)manaUse=MAGIC.failCost(cost)}/* rules_core 11장 */
-  const extra=j.crit&&sp.dice?1:0;
+  /* 공격 주문의 대성공도 '시전 대성공'(11장)으로 친다: 마나 0 + 피해 주사위 MAGIC.critExtraDice개. 회피와의 대항은 그대로(대성공이 이김). review.md M6 해석 */const extra=j.crit&&sp.dice?MAGIC.critExtraDice:0;
   const dmgRoll=()=>{const r=withL("효과",()=>rollExpr(dice,1,extra));let s=r.sum;let fire="";if(realmOf(S.region)==="마계"&&/화염|불|작열/.test(sp.name)){const f=d(6);s+=f;fire=` +화염 1D6[${f}]`}return{r,s,txt:diceTxt(r)+fire}};
   const st=SPELL_TYPES.get(sp.type)||SPELL_TYPES.get("지원");
   if(st.always||j.ok)st.resolve({A,sp,T,x,j,targets,dice,extra,dmgRoll,L});/* 주문 종류별 효과는 아래 SPELL_TYPES 등록 참고 */
   if(j.crit&&x)L.push("   🌟 시전 대성공: 마나를 쓰지 않음, 피해 주사위 1개 추가 (또는 GM이 지속 2배로)");
-  if(j.fumble){manaUse=MAGIC.fumbleCost(cost);L.push("   💀 시전 대실패: 마나를 모두 씀");if(sp.grade===5&&sp.dice){const r=rollExpr(sp.dice);const v=Math.floor(r.sum/2);A.hp=Math.max(0,A.hp-v);L.push(`   반동 피해 ${v} → HP ${A.hp}/${A.hpMax}`)}}
+  if(j.fumble&&A.cls==="클레릭"){manaUse=MAGIC.failCost(cost);L.push("   💀 시전 대실패 → 🙏 신의 응답: 일반 실패로 (마나 절반)")}/* classes_levels.md 클레릭 1레벨 */
+  else if(j.fumble){manaUse=MAGIC.fumbleCost(cost);L.push("   💀 시전 대실패: 마나를 모두 씀");if(sp.grade===5&&sp.dice){const r=rollExpr(sp.dice);const v=Math.floor(r.sum/2);A.hp=Math.max(0,A.hp-v);L.push(`   반동 피해 ${v} → HP ${A.hp}/${A.hpMax}`)}}
   A.mana-=manaUse;if(cost)L.push(`   🔷 마나 −${manaUse} → ${A.mana}/${A.manaMax}`);if(j.ok&&x)L[0]+=countSuccess(A,"주문 시전");
   logs(L,{k:"시전",who:A.name});if(C){C.acts=Math.max(0,C.acts-1)}saveNow();hooks.render()}
 export function learnSpell(e,n=1){const fam=SPFAM[e.cls];if(!fam)return"";const top=topGrade(e);const pool=[];for(let g=1;g<=top;g++)for(const s of SPELLS[fam][g]){const nm=s.split("|")[0];if(!e.spells.includes(nm))pool.push(nm)}

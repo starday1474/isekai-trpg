@@ -2,7 +2,7 @@
 import {STATS} from "../data/base.js";
 import {foeTgt} from "../engine/ai.js";
 import {atkInfo, attacksOf, byId, helpless} from "../engine/character.js";
-import {curActor} from "../engine/combat.js";
+import {atkAdvSuggest, counterWeapon, curActor} from "../engine/combat.js";
 import {diceSpec, withManual} from "../engine/dice.js";
 import {cantripDice, spellData} from "../engine/magic.js";
 import {S} from "../state/store.js";
@@ -30,10 +30,11 @@ const atkSpec=(A,wi,D,n,adv,noEv,first)=>{const ai=atkInfo(A,wi);const o=[];for(
 export const DSPEC={
  atkGo:()=>{const A=curActor();if(!A)return null;const wi=num("amW"),D=byId($("amT").value);const adv=!!($("amAdv").checked^$("amDis").checked);const n=attacksOf(A)+($("amFl")&&$("amFl").checked?1:0);
    const noEv=$("amNoEv").checked||(D&&helpless(D));return{t:`${A.name}의 공격`,s:atkSpec(A,wi,D,n,adv,noEv,D&&D.kind==="pc")}},
- counterGo:()=>{const C=S.combat;if(!C||!C.counter)return null;const by=byId(C.counter.by),vs=byId(C.counter.vs);const wi=Math.max(0,by.kind==="pc"?by.weapons.findIndex(w=>w.type!=="ranged"&&w.type!=="spell"):0);
+ counterGo:()=>{const C=S.combat;if(!C||!C.counter)return null;const by=byId(C.counter.by),vs=byId(C.counter.vs);const wi=counterWeapon(by);
    return{t:`${by.name}의 반격`,s:atkSpec(by,wi,vs,C.counter.n,!!C.counter.adv,true,false)}},
- foeGo:()=>{const A=curActor(),D=foeTgt();if(!A||!D)return null;const n=attacksOf(A);const o=[];for(let k=1;k<=n;k++)o.push({k:"회피"+k,l:`${n>1?k+"회차 ":""}${D.name} 회피 1D20`,s:20,opt:k>1});
-   return{t:`${A.name} → ${D.name}: 회피 주사위`,s:o}},
+ foeGo:()=>{const A=curActor(),D=foeTgt();if(!A||!D)return null;const n=attacksOf(A);const o=[];const adv=atkAdvSuggest(A,0).reduce((x,y)=>x+y.v,0)+(A.advNext?1:0);
+   /* 적 공격도 실물 주사위로 (비우면 앱이 굴림) — review.md M5 */for(let k=1;k<=n;k++){const t=n>1?k+"회차 ":"";o.push(...d20s("명중"+k,`${t}${A.name} 공격`,Math.sign(adv),true));o.push({k:"회피"+k,l:`${t}${D.name} 회피 1D20`,s:20,opt:k>1})}
+   return{t:`${A.name} → ${D.name}: 공격·회피 주사위`,s:o}},
  ckRoll:()=>{const e=byId(CK.who);const adv=!!(CK.adv^CK.dis);const o=d20s("판정",`${e?e.name:""} 판정`,adv,false);if(CK.opp&&CK.opp.mode!=="fixed")o.push({k:"상대",l:"상대 1D20",s:20,opt:true});return{t:CK.label||"판정",s:o}},
  castGo:d=>{const A=byId(d.id);const sp=spellData($("csS").value);if(!A||!sp)return null;const adv=!!($("csAdv").checked^$("csDis").checked);let dice=sp.dice||"";if(sp.grade===0&&dice)dice=cantripDice(dice,A.lv);dice=dice.replace("+M","");
    const o=sp.grade===0&&sp.type!=="공격"?[]:d20s("시전",`${A.name} 시전`,adv,false);o.push(...diceSpec(dice,"효과",sp.type==="치유"?"회복":"피해").map(x=>({...x,opt:true})));return{t:`${sp.name} 시전`,s:o}},

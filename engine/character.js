@@ -1,6 +1,6 @@
 // engine/character.js — 엔진: 캐릭터 파생 값 — 소지품, 기술 등급, 회피·피해 감소, 자동 보정, 상태 (DOM 없음).
 import {STATS} from "../data/base.js";
-import {CLASSLV, CLS, GUIDE} from "../data/classes.js";
+import {ARMOR_PROF, CLASSLV, CLS, GUIDE} from "../data/classes.js";
 import {ARMOR, BASESK, GRADES, HEAVY, ROMAN, SKILLS, SKWORDS, STATSK} from "../data/rules.js";
 import {d} from "./dice.js";
 import {dayOf, isNight} from "./time.js";
@@ -42,15 +42,24 @@ export function evaParts(e){if(e.kind==="foe")return{base:+e.eva,parts:[],txt:`�
   P.push({l:`회피 ${ROMAN[g]||"없음"}`,v:g,kind:"grade"});if(ar[1])P.push({l:e.armor,v:ar[1],kind:"grade"});if(e.shield)P.push({l:"방패",v:2,kind:"grade"});if(+e.evaBonus)P.push({l:"클래스·스타일",v:+e.evaBonus,kind:"grade"});
   return{base:e.stats.민첩,parts:P,txt:`민첩 ${e.stats.민첩}`}}
 export function drOf(e){if(e.kind==="foe")return+e.dr;let v=(ARMOR[e.armor]||[0])[0]+(e.armor!=="없음"?(+e.armorGrade||0):0);if(/도마뱀인/.test(e.race)&&e.armor==="없음")v+=1;return v}
-export function physRed(e){if(e.kind!=="pc")return 0;return e.stats.체력>=10?2:e.stats.체력>=5?1:0}
+/* 받는 물리 피해 감소 (skills.md 4장 체력 계열). 15 이상은 강철 몸이 불굴로 "대체"되므로(skills.md 4장·rules_core 14장) 감소 없음. review.md M4 해석 */
+export function physRed(e){if(e.kind!=="pc")return 0;const v=e.stats.체력;return v>=15?0:v>=10?2:v>=5?1:0}
+/** 지금 입은 갑옷·방패를 다룰 수 있는지 (classes_levels.md 4-2). 못 다루면 힘·민첩 판정·공격·회피 불리, 주문 불가 (rules_core 10장) */
+export function armorOk(e){if(!e||e.kind!=="pc")return true;const P=ARMOR_PROF[e.cls];if(!P)return true;
+  const sub=e.sub!=null&&CLASSLV[e.cls]?String(CLASSLV[e.cls].sub[e.sub]||""):"";
+  if(e.armor&&e.armor!=="없음"&&!P.armor.includes(e.armor)&&!(e.armor==="판금"&&P.subHeavy&&P.subHeavy.test(sub)))return false;
+  if(e.shield&&!P.shield)return false;return true}
+export const UNARMED={n:"맨손",die:"1",type:"melee",grade:0};/* rules_core 10장 무기표: 맨손 1 */
+/** 무기 wi의 공격 정보. wi=-1 이면 맨손 (근접 무기 없는 반격 등) */
 export function atkInfo(e,wi){if(e.kind==="foe")return{base:+e.atk,parts:[],mod:0,die:e.dmg,type:"melee",name:"공격",skill:null,txt:`공격 ${e.atk}`};
-  const w=e.weapons[wi]||e.weapons[0]||{n:"맨손",die:"1",type:"melee",grade:0};let stat,skill;
+  const w=wi===-1?UNARMED:(e.weapons[wi]||e.weapons[0]||UNARMED);let stat,skill;
   if(w.type==="ranged"){stat="민첩";skill="원거리 전투"}else if(w.type==="finesse"){stat=e.stats.민첩>e.stats.힘?"민첩":"힘";skill="근접 전투"}else if(w.type==="spell"){stat=w.stat||spellStat(e)||"지능";skill="주문 시전"}else{stat="힘";skill="근접 전투"}
   const g=gradeOf(e,skill),wg=+w.grade||0;const P=[{l:`${skill} ${ROMAN[g]||"없음"}`,v:g,kind:"grade"}];if(wg)P.push({l:`${GRADES[wg]} 무기`,v:wg,kind:"grade"});
   let dmgBonus=0;if(/결투/.test(e.style||"")&&w.type!=="ranged"&&w.type!=="spell")dmgBonus+=2;if(/궁술/.test(e.style||"")&&w.type==="ranged")P.push({l:"궁술",v:2,kind:"grade"});
   return{base:e.stats[stat],stat,parts:P,mod:w.type==="spell"?0:sMod(e.stats[stat])+dmgBonus,die:w.die,type:w.type,name:w.n,skill,txt:`${stat} ${e.stats[stat]}`,heavy:HEAVY.includes(w.n)}}
 export const RESIST={신체:["체력","인내"],정신:["지혜","통찰"],회피:["민첩","회피"],붙잡기:["힘","운동"]};
-export function resistBase(e,kind){if(e.kind==="foe")return{base:+e.eva,parts:[],txt:`등급 기준 ${e.eva}`};const[s,k]=RESIST[kind];const g=gradeOf(e,k);return{base:e.stats[s],parts:[{l:`${k} ${ROMAN[g]||"없음"}`,v:g,kind:"grade"}],txt:`${s} ${e.stats[s]}`}}
+/* 적의 저항 (review.md M3): e.res[kind](인물 명부 스탯+스킬, 또는 GM이 덮어씀)가 있으면 그것, 없으면 회피 목표값을 기본으로 */
+export function resistBase(e,kind){if(e.kind==="foe"){const v=e.res&&e.res[kind];if(v!=null&&v!=="")return{base:+v,parts:[],txt:`${kind} 저항 ${v}`};return{base:+e.eva,parts:[],txt:`등급 기준(회피) ${e.eva}`}}const[s,k]=RESIST[kind];const g=gradeOf(e,k);return{base:e.stats[s],parts:[{l:`${k} ${ROMAN[g]||"없음"}`,v:g,kind:"grade"}],txt:`${s} ${e.stats[s]}`}}
 export function maxMana(e){const C=CLS[e.cls];if(!C||!C.cast)return 0;return Math.max(1,(C.cast===2?e.lv*2:e.lv)+sMod(e.stats[C.ss]))}
 export function topGrade(e){const c=casterType(e);if(!c)return 0;return c===2?Math.min(5,Math.ceil(e.lv/2)):Math.min(5,Math.ceil(e.lv/4))}
 export function castBase(e){const ss=spellStat(e)||"지능";const g=gradeOf(e,"주문 시전");return{base:e.stats[ss],stat:ss,parts:[{l:`주문 시전 ${ROMAN[g]||"없음"}`,v:g,kind:"grade"}],txt:`${ss} ${e.stats[ss]}`}}
@@ -79,9 +88,11 @@ export function autoMods(e,stat,skill,ctx={}){const L=[];const add=(l,v,on=true)
   if(realm==="천계"&&skill==="주문 시전"&&ctx.divine)add("천계(신성)",+2);if(realm==="마계"&&skill==="주문 시전"&&ctx.divine)add("마계(신성)",-2);
   if(realm==="천계"&&pc&&/마족/.test(e.race))add("천계(마족)",-2);
   return L}
-export function autoAdv(e,ctx={}){const L=[];if(!e)return L;if(has(e,"공포")&&(ctx.attack||ctx.mental))L.push({v:-1,l:"공포"});if(e.advNext)L.push({v:1,l:"완벽 회피 후 유리"});
+/** 규칙상 유리·불리 제안. ctx: {attack, evade, mental, heavy, stealth, stat}. 완벽 회피 후 유리는 '행동'에만 (회피 제외, rules_core 10장) */
+export function autoAdv(e,ctx={}){const L=[];if(!e)return L;if(has(e,"공포")&&(ctx.attack||ctx.mental))L.push({v:-1,l:"공포"});if(e.advNext&&!ctx.evade)L.push({v:1,l:"완벽 회피 후 유리"});
   if(ctx.evade&&e.disEva)L.push({v:-1,l:"회피 대실패 후 불리"});  if(e.kind==="pc"&&ctx.attack&&ctx.heavy&&(e.stats.힘<12||/하플링|노움|고블린|요정족/.test(e.race)))L.push({v:-1,l:"무거운 무기"});
   if(e.kind==="pc"&&ctx.stealth&&e.armor==="판금")L.push({v:-1,l:"판금 은신"});
+  if(e.kind==="pc"&&(ctx.attack||ctx.evade||ctx.stat==="힘"||ctx.stat==="민첩")&&!armorOk(e))L.push({v:-1,l:"다룰 수 없는 갑옷"});
   return L}
 export const todayEv=()=>S.ev&&S.ev.day===dayOf(S.t)&&S.ev.pub!=="비공개"?S.ev:null;
 /* success counting */

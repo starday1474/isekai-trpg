@@ -38,7 +38,8 @@ export const COMBAT = {
 export const MAGIC = {
   failCost: cost => Math.ceil(cost / 2),   // 실패: 마나 절반(올림)
   critCost: () => 0,                       // 대성공: 마나 없음
-  fumbleCost: cost => cost                 // 대실패: 마나 전부
+  fumbleCost: cost => cost,                // 대실패: 마나 전부 (클레릭은 신의 응답으로 failCost)
+  critExtraDice: 1                         // 시전 대성공: 피해 주사위 +1. 공격 주문 대성공도 이것으로 (10장 치명타 아님, review.md M6)
 };
 
 /** 스킬 성장 (skills.md 1장): 다음 등급까지 필요한 성공 횟수, 최대 등급 */

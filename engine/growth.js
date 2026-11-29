@@ -29,7 +29,7 @@ export function lvUp(e){const C=CLS[e.cls]||{hd:e.hd||8,cast:0};const L=[];e.lv+
   if(C.cast&&casterType(e)===2&&(lv===4||lv===10)){const fam=SPFAM[e.cls];const c=SPELLS[fam][0].map(s=>s.split("|")[0]).filter(n=>!e.cantrips.includes(n));if(c.length){const n=pick(c);e.cantrips.push(n);L.push(`새 소마법: ${n}`)}}
   if(C.cast)L.push(learnSpell(e,e.cls==="위저드"?2:1));
   if(lv===2&&(e.cls==="팔라딘"||e.cls==="레인저")){const s=d(4);e.style=STYLE[s-1];L.push(`전투 스타일 1D4[${s}] ${e.style}`)}
-  const spec=n=>{const got=[];for(let k=0;k<n;k++){const own=e.skills.filter(s=>s.g>=1&&s.g<4);if(!own.length)break;const s=pick(own);s.g++;got.push(`${skLabel(e,s.n)} ${ROMAN[s.g]}`)}return got.join(", ")};
+  /* 겹치면 그 주사위만 다시 (classes_levels 4-2) → 이미 고른 스킬은 후보에서 뺀다 */const spec=n=>{const got=[],used=[];for(let k=0;k<n;k++){const own=e.skills.filter(s=>s.g>=1&&s.g<4&&!used.includes(s));if(!own.length)break;const s=pick(own);used.push(s);s.g++;got.push(`${skLabel(e,s.n)} ${ROMAN[s.g]}`)}return got.join(", ")};
   if(e.cls==="바드"&&(lv===2||lv===9))L.push(`전문화 2개: ${spec(2)}`);if(e.cls==="레인저"&&lv===2)L.push(`전문화 1개: ${spec(1)}`);if(e.cls==="로그"&&lv===6)L.push(`전문화 2개: ${spec(2)}`);
   if(e.cls==="소서러"&&lv===2){const a=d(6);let b;do{b=d(6)}while(b===a);L.push(`주문 변형 1D6[${a},${b}] ${META[a-1]}, ${META[b-1]}`)}
   if(e.cls==="워락"&&[2,5,7,9,12,15,18].includes(lv)){const n=lv===2?2:1;const got=[];for(let k=0;k<n;k++){const r=d(8);got.push(`1D8[${r}] ${INVOC[r-1]}`)}L.push(`비술 ${got.join(", ")}`)}
