@@ -4,7 +4,7 @@ import {GUIDE} from "../data/classes.js";
 import {NPCS} from "../data/npcs.js";
 import {ARMOR, ATT, ATT_DIFF, GRADES, ROMAN, SKILLS, SPGRADE, WEAPONS} from "../data/rules.js";
 import {ammoFor, ammoStack, atkInfo, byId, has, helpless, hpState, livePcs, lvName, rmCond, statSkills, topGrade} from "../engine/character.js";
-import {curActor} from "../engine/combat.js";
+import {atkAdvSuggest, curActor} from "../engine/combat.js";
 import {diceTxt, fmtT, rollExpr, target} from "../engine/dice.js";
 import {knownSpells} from "../engine/magic.js";
 import {sMod, sg} from "../engine/util.js";
@@ -19,10 +19,13 @@ import {M, closeModal, openModal} from "./modal.js";
 
 /* ================= MODALS ================= */
 export function atkModal(){const A=curActor();if(!A)return;const F=S.foes.filter(f=>f.hp>0&&(!f.hidden||isGM()));const tg=A.kind==="pc"?F:livePcs();
+  /* 규칙상 유리·불리 제안 (공포·무거운 무기·다룰 수 없는 갑옷): 미리 체크, GM이 끌 수 있다 */const sug=atkAdvSuggest(A,0);const sv=Math.sign(sug.reduce((a,x)=>a+x.v,0));
+  const heavyW=A.weapons.map((w,i)=>atkAdvSuggest(A,i).some(x=>x.l==="무거운 무기")?w.n:null).filter(Boolean);
   const strong=statSkills(A).find(x=>x.stat==="힘");const fl=A.stats.속도>=10&&A.stats.속도<15;
   openModal(`<div class="row sp"><h2>⚔️ ${esc(A.name)}의 공격</h2><button class="sm" data-act="closeModal">닫기</button></div>
    <div class="row"><label class="grow">무기${sel("amW",A.weapons.map((w,i)=>{const a=atkInfo(A,i);const am=ammoFor(w),as=am&&ammoStack(A,am);return[i,`${w.n} · 목표 ${fmtT(target(a.base,a.parts))} · ${a.die}${a.mod?sg(a.mod):""}${am?` · ${am} ${as?as.q:0}${as&&as.q>0?"":" (없음)"}`:""}`]}),0)}</label><label class="grow">대상${sel("amT",tg.map(t=>[t.id,`${t.name}${isGM()||t.kind==="pc"?` HP ${t.hp}`:" "+hpState(t)}${helpless(t)?" (회피 불가)":""}`]),tg.some(t=>t.id===UI.tgt)?UI.tgt:tg[0]&&tg[0].id)}</label></div>
-   <div class="row"><label class="chk"><input type="checkbox" id="amAdv"> 유리 (기습·높은 지대·엄호)</label><label class="chk"><input type="checkbox" id="amDis"> 불리 (어둠·포위·낯선 무기)</label><label class="chk"><input type="checkbox" id="amNoEv"> 대상 회피 불가 (묶임·눈치 못 챈 기습)</label></div>
+   <div class="row"><label class="chk"><input type="checkbox" id="amAdv" ${sv>0?"checked":""}> 유리 (기습·높은 지대·엄호)</label><label class="chk"><input type="checkbox" id="amDis" ${sv<0?"checked":""}> 불리 (어둠·포위·낯선 무기)</label><label class="chk"><input type="checkbox" id="amNoEv"> 대상 회피 불가 (묶임·눈치 못 챈 기습)</label></div>
+   ${sug.length||heavyW.length?`<p class="small warn">규칙 제안: ${esc([...sug.filter(x=>x.l!=="무거운 무기").map(x=>`${x.l} ${x.v>0?"유리":"불리"}`),...(heavyW.length?[`무거운 무기(${heavyW.join(", ")}) 불리`]:[])].join(", "))} — 미리 체크했습니다. 무기를 바꾸면 확인하세요.</p>`:""}
    <div class="row">${strong&&strong.n!=="대지 가르기"?`<label class="chk"><input type="checkbox" id="amPow"> ${strong.n} (목표 −2, 피해 +${strong.n==="강타"?"1D4":"1D8"})</label>`:""}${fl?`<label class="chk"><input type="checkbox" id="amFl"> 연격 (공격 +1회, 모두 −3)</label>`:""}</div>
    <label class="gm" style="width:140px">GM 상황 보정${sel("amMod",[-4,-3,-2,-1,0,1,2,3,4].map(v=>[v,sg(v)]),0)}</label>
    <div id="amOut"></div>${rollPair("atkGo","","공격 굴리기")}`)}

@@ -16,7 +16,7 @@ setTimeout(()=>{try{setRng(seeded(4242));localStorage.clear();S=null;render();
   if(!S.foes.some(f=>f.hp>0)||!foeTargets().length){ok(!!document.querySelector('.endb [data-act=endCombatModal]'),"end banner shown to players");click("endCombatModal");click("ecGo");break}
   if(C.counter){click("counterGo");ctr++;click("closeModal");continue}
   if(a.kind==="foe"){const before=S.log.length;const t=foeTgt();ok(!!document.querySelector('.fturn [data-act=foeGo]'),"enemy turn panel for "+a.name+" → "+(t&&t.name));
-    ok(ev%2?manual("foeGo",{m:"roll"},[10]):click("foeGo",{m:"roll"}),"evasion "+(ev%2?"manual":"roll"));ev++;if(!$("modal").hidden&&document.querySelector(".rpop"))seenPopup++;click("closeModal");
+    ok(ev%2?manual("foeGo",{m:"roll"},["",10]):click("foeGo",{m:"roll"}),"evasion "+(ev%2?"manual":"roll"));ev++;if(!$("modal").hidden&&document.querySelector(".rpop"))seenPopup++;click("closeModal");
     if(S.log.slice(before).some(l=>l.k==="공격"))foeAuto++;if(S.combat&&curActor()===a&&!S.combat.counter&&S.combat.acts<=0)stall++;continue}
   if(!helpless(a)&&C.acts){const f=S.foes.find(f=>f.hp>0);click("tapCard",{id:f.id});ok(UI.tgt===f.id,"tap foe card selects target");const opened=click("atkModal");if(!opened)R.push("INFO "+S.log.slice(-6).map(l=>l.txt.slice(0,110)).join("\n")+" actor="+curActor().name+" acts="+S.combat.acts+" cards="+document.querySelectorAll(".cc").length+" "+(document.querySelector("[data-act=atkModal]")||{}).outerHTML+" why="+(document.querySelector(".why")||{}).textContent);ok($("amT")&&$("amT").value===f.id,"attack modal preselects tapped target");click("atkGo");pcAtk++;if(document.querySelector(".rpop"))seenPopup++;click("closeModal");if(S.combat&&S.combat.counter)continue}
   click("nextTurn")}

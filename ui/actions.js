@@ -6,7 +6,7 @@ import {ARMOR, CONDS, CRITFX, ENEMIES, FOE_TRAITS, ROMAN, TIMECOST, WEAPONS} fro
 import {DUN, NODES, PRICES, TOW} from "../data/world.js";
 import {foeAfter} from "../engine/ai.js";
 import {addCond, addItem, avgLv, byId, clsMod, exploreOrder, has, livePcs, rmCond, skBaseStat, skLabel, skObj} from "../engine/character.js";
-import {applyDamage, curActor, doAttack, endCombat, makeFoe, nextTurn, npcToFoe, startCombat} from "../engine/combat.js";
+import {applyDamage, counterWeapon, curActor, doAttack, endCombat, fateReroll, makeFoe, nextTurn, npcToFoe, startCombat} from "../engine/combat.js";
 import {wzFinish, wzNew, wzRoll} from "../engine/create.js";
 import {d, d20, d4, d6, diceTxt, judge, pick, rollExpr, showR, target} from "../engine/dice.js";
 import {clearDg, dgFoes, enterDungeon, loot, nextRoom, trap} from "../engine/dungeon.js";
@@ -19,7 +19,7 @@ import {advance, newDay, realmOf, travel} from "../engine/world.js";
 import {log, logs} from "../state/log.js";
 import {S, U, UI, blankCampaign, commit, deleteSlot, loadSlot, lsSet, saveNow, setS, setU, snap} from "../state/store.js";
 import {CK, ckEnt, ckGmSet, ckRoll, openCheck, renderCheck} from "./check.js";
-import {atkPopup} from "./combat-view.js";
+import {atkPopup, lastAtk} from "./combat-view.js";
 import {$, esc, isGM, num, sel, toast} from "./dom.js";
 import {exportJSON} from "./files.js";
 import {closeModal, openModal} from "./modal.js";
@@ -79,10 +79,12 @@ export const ACT={
  atkModal,atkGo:()=>{const A=curActor();const r=doAttack(A.id,num("amW"),$("amT").value,{aAdv:($("amAdv").checked?1:0)-($("amDis").checked?1:0),aMod:num("amMod"),noEvade:$("amNoEv").checked,power:$("amPow")&&$("amPow").checked,flurry:$("amFl")&&$("amFl").checked});
    if(r){closeModal();atkPopup(r)}},
  foeAtk:()=>{const A=curActor();doAttack(A.id,0,$("foeTgt").value,{})},
- counterGo:()=>{const C=S.combat;const by=byId(C.counter.by);const wi=Math.max(0,by.kind==="pc"?by.weapons.findIndex(w=>w.type!=="ranged"&&w.type!=="spell"):0);const r=doAttack(by.id,wi,C.counter.vs,{noEvade:true,counter:true,aAdv:C.counter.adv?1:0});foeAfter();commit();if(r)atkPopup(r)},
+ counterGo:()=>{const C=S.combat;const by=byId(C.counter.by);const wi=counterWeapon(by);const r=doAttack(by.id,wi,C.counter.vs,{noEvade:true,counter:true,aAdv:C.counter.adv?1:0});foeAfter();commit();if(r)atkPopup(r)},
+ fateAtk:d=>{const r=fateReroll(lastAtk(),d.l);if(!r){toast("다시 굴릴 수 없습니다 (운명 포인트 없음 또는 이미 다시 굴림).");return}closeModal();commit();atkPopup(r)},
  counterNo:()=>{log(`${byId(S.combat.counter.by).name}은(는) 반격하지 않았다`,{k:"전투"});S.combat.counter=null;foeAfter();commit()},
  castModal:d=>castModal(d.id),castGo:d=>{const ts=[...document.querySelectorAll("[data-cst]")].filter(x=>x.checked).map(x=>x.dataset.cst);const sp=spellData($("csS").value);if(!sp){toast("주문을 고르세요.");return}
-   if(!ts.length&&["공격","범위","상태","자동","치유"].includes(sp.type)){toast("대상을 고르세요.");return}castSpell(d.id,sp.name,ts,{adv:($("csAdv").checked?1:0)-($("csDis").checked?1:0),mod:num("csMod")});closeModal()},
+   if(!ts.length&&["공격","범위","상태","자동","치유"].includes(sp.type)){toast("대상을 고르세요.");return}const o={adv:($("csAdv").checked?1:0)-($("csDis").checked?1:0),mod:num("csMod")};const r=castSpell(d.id,sp.name,ts,o);closeModal();
+   if(r&&r.blocked)askYes(`${r.msg} GM 판단으로 그래도 시전할까요?`,()=>{castSpell(d.id,sp.name,ts,{...o,force:true});commit()})},
  itemModal:d=>itemModal(d.id),useItem:d=>useItem(d.id,+d.i),
  breath:()=>{const A=curActor();openCheck({who:A.id,stat:"체력",skill:"숨 고르기",diff:0,label:"숨 고르기",domain:"전투",onDone:(r,ck)=>{if(r.ok){const x=rollExpr("1D4");const v=Math.max(1,x.sum+sMod(A.stats.체력));A.hp=Math.min(A.hpMax,A.hp+v);log(`   💚 ${A.name} HP +${v} (${diceTxt(x)}${sg(sMod(A.stats.체력))}) → ${A.hp}/${A.hpMax}`,{k:"전투"})}spendAct(ck)}})},
  shove:()=>{const A=curActor();const F=S.foes.find(f=>f.hp>0);openCheck({who:A.id,stat:"힘",skill:"몸 던지기",label:"몸 던지기",domain:"전투",opp:{mode:"foe",id:F&&F.id},onDone:(r,ck)=>{spendAct(ck);if(r.ok)log(`   → 상대를 밀치거나 넘어뜨렸다`,{k:"전투"});else{A.throwFail=true;log(`   → 자세가 무너져 다음 회피 −2`,{k:"전투"})}}})},

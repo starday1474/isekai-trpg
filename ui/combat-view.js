@@ -1,18 +1,27 @@
 // ui/combat-view.js — UI: 전투 화면, 행동 카드, 공격 결과 팝업.
 import {atkSum, foeTargets, foeTgt} from "../engine/ai.js";
 import {attacksOf, byId, condTxt, evaParts, has, helpless, hpState, speedOf} from "../engine/character.js";
-import {curActor, side} from "../engine/combat.js";
+import {curActor, fxSuggest, side} from "../engine/combat.js";
 import {target} from "../engine/dice.js";
 import {S, UI} from "../state/store.js";
 import {rollPair} from "./dice-input.js";
 import {esc, isGM, sel} from "./dom.js";
 import {openModal} from "./modal.js";
 
-export function atkPopup(L){if(!L||!L.res)return;const A=byId(L.A),D=byId(L.D);if(!A||!D)return;const gm=isGM();
+let LAST=null;
+/** 마지막 공격 결과 (운명 포인트 다시 굴림용) */
+export const lastAtk=()=>LAST;
+/* 운명 포인트로 다시 굴릴 수 있는 PC 굴림 버튼 (rules_core 8장): 명중k는 공격자, 회피k는 방어자 */
+function fateBtns(L){const A=byId(L.A),D=byId(L.D);const labels=[...new Set((L.rolls||[]).map(x=>x.l).filter(l=>/^(명중|회피)\d+$/.test(l)))].filter(l=>!(L.fated||[]).includes(l));
+  const b=labels.map(l=>{const P=/^명중/.test(l)?A:D;return P&&P.kind==="pc"&&P.fate>0?`<button class="sm" data-act="fateAtk" data-l="${l}">🎲 ${esc(P.name)} ${l.replace(/(\d+)$/," $1")} 다시 (운명 ${P.fate})</button>`:""}).join("");
+  return b?`<div class="row">${b}</div>`:""}
+export function atkPopup(L){if(!L||!L.res)return;LAST=L;const A=byId(L.A),D=byId(L.D);if(!A||!D)return;const gm=isGM();
   const hpT=e=>e.kind==="pc"||gm?`HP ${Math.max(0,e.hp)}/${e.hpMax}`:hpState(e);
   const blk=(L,tag)=>{const A=byId(L.A),D=byId(L.D);return L.res.map((r,i)=>{const s=atkSum(r,A,D);return`<div class="rp ${s.c}"><span class="ic">${s.ic}</span><div><b>${tag}${L.res.length>1?` ${i+1}타`:""}: ${s.t}</b>${s.s?`<span>${esc(s.s)}</span>`:""}</div></div>`}).join("")+`<p class="small">${esc(D.name)} · <b>${hpT(D)}</b>${D.hp<=0?" · 쓰러짐":""}</p>`};
   let h=`<h2>${L.counterAtk?"🔄 반격":"⚔️"} ${esc(A.name)} → ${esc(D.name)}</h2>`+blk(L,L.counterAtk?"반격":"공격");
   if(L.chain&&L.chain.res)h+=`<h2>🔄 ${esc(D.name)}의 반격!</h2>`+blk(L.chain,"반격");
+  h+=fateBtns(L);
+  const fum=[...L.res,...((L.chain&&L.chain.res)||[])].some(r=>r.fumble);if(fum)h+=`<div class="gmbox gm"><b>공격 대실패 사건 예시</b><ul class="small">${fxSuggest("f").map(t=>`<li>${esc(t)}</li>`).join("")}</ul></div>`;
   const all=[...L,...(L.chain||[])];
   h+=`<details><summary>주사위 자세히</summary><div class="result">${esc(all.join("\n"))}</div></details><button class="pri big" data-act="closeModal">확인</button>`;
   openModal(`<div class="rpop">${h}</div>`)}
@@ -37,9 +46,9 @@ export function combatHtml(){const C=S.combat;const a=curActor();const gm=isGM()
   if(a){const pc=a.kind==="pc";const out=helpless(a)||a.dead;
     h+=`<div class="tb ${pc?"pc":"foe"}" role="status" aria-live="polite"><div class="tbl"><span class="tbr">라운드 ${C.round} · ${C.cur+1}/${C.order.length}번째</span><span class="tbn">${pc?"🧑":"👹"} ${esc(a.name)}의 차례</span></div><div class="pips">${out?'<span class="pip off">행동 불가</span>':pips(C)}</div></div>`}
   if(over)h+=`<div class="endb"><b>🏁 ${!fl?"적이 모두 쓰러졌습니다!":"일행이 모두 쓰러졌습니다…"}</b><button class="pri big" data-act="endCombatModal">전투 종료</button></div>`;
-  /* counter prompt (PC may counter; enemy counters resolve automatically) */
+  /* counter prompt (PC·적 모두 반격 여부를 고른다; 설정 autoFoeCounter면 적은 즉시) */
   if(C.counter){const by=byId(C.counter.by),vs=byId(C.counter.vs);
-    h+=`<div class="cpr"><b>🔄 ${esc(by.name)}, 반격할 수 있어요!</b><p class="small">${esc(vs.name)}의 근접 공격을 피했습니다. ${esc(vs.name)}의 차례는 끝나고, 지금 바로 공격합니다 (상대는 회피 못 함${C.counter.adv?" · 유리":""}).</p>${rollPair("counterGo","","반격 굴리기")}<button data-act="counterNo">반격 안 함</button></div>`}
+    h+=`<div class="cpr"><b>🔄 ${by.kind==="foe"?"GM: ":""}${esc(by.name)}, 반격할 수 있어요!</b>${by.kind==="foe"?'<p class="small">적의 반격 여부는 GM이 정합니다 (규칙: 원하지 않으면 반격하지 않아도 된다).</p>':""}<p class="small">${esc(vs.name)}의 근접 공격을 피했습니다. ${esc(vs.name)}의 차례는 끝나고, 지금 바로 공격합니다 (상대는 회피 못 함${C.counter.adv?" · 유리":""}).</p>${rollPair("counterGo","","반격 굴리기")}<button data-act="counterNo">반격 안 함</button></div>`}
   /* enemy turn */
   if(a&&a.kind==="foe"&&!over&&!C.counter){const D=foeTgt();
     if(D){const ep=evaParts(D);const eT=target(ep.base,ep.parts).t;

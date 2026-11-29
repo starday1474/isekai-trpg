@@ -64,7 +64,7 @@ export function renderCheck(){const e=ckEnt();if(!e){closeModal();return}const p
    <label>기타${sel("ckCustom",[-6,-4,-3,-2,-1,0,1,2,3,4].map(v=>[v,sg(v)]),CK.custom,dis)}</label></div></div>
    <div class="row"><div><h3>묘사 보정</h3><div class="seg">${[0,1,2].map(v=>`<button class="sm" data-act="ckDesc" data-v="${v}" aria-pressed="${CK.desc===v}" ${dis}>${v?"+"+v:"0"}</button>`).join("")}</div></div>
    <div><h3>유리·불리</h3><div class="seg"><button class="sm" data-act="ckAdv" aria-pressed="${CK.adv}">유리</button><button class="sm" data-act="ckDis" aria-pressed="${CK.dis}">불리</button></div></div></div>`;
-  const aa=autoAdv(e,CK.ctx);if(aa.length)h+=`<p class="muted small">규칙 제안: ${aa.map(x=>`${x.l} ${x.v>0?"유리":"불리"}`).join(", ")}</p>`;
+  const aa=autoAdv(e,{...CK.ctx,stat:CK.stat});if(aa.length)h+=`<p class="muted small">규칙 제안: ${aa.map(x=>`${x.l} ${x.v>0?"유리":"불리"}`).join(", ")}</p>`;
   h+=`<div id="ckPrev"></div>`;
   h+=rollPair("ckRoll","","판정 굴리기");
   openModal(h,ckPreview);ckPreview()}

@@ -1,7 +1,7 @@
 // ui/actions-combat.js — UI: 전투·플레이어 수 관련 ACT 동작, 적 턴 진행.
 import {foeAfter, foeTgt, pcount} from "../engine/ai.js";
 import {byId} from "../engine/character.js";
-import {curActor, doAttack} from "../engine/combat.js";
+import {atkAdvSuggest, curActor, doAttack} from "../engine/combat.js";
 import {wzNew} from "../engine/create.js";
 import {log} from "../state/log.js";
 import {S, UI, commit, saveNow, snap} from "../state/store.js";
@@ -14,7 +14,8 @@ import {render} from "./render.js";
 function foeGo(mode){const C=S.combat;const A=curActor();if(!C||!A||A.kind!=="foe")return;const D=foeTgt();
   if(!D){toast("공격할 수 있는 대상이 없습니다.");return}
   const man="";
-  const r=doAttack(A.id,0,D.id,{manD:man,noEvade:mode==="noev"});
+  const adv=atkAdvSuggest(A,0);if(adv.length)log(`   ⚖️ ${A.name} 공격 ${adv.map(x=>x.l).join(", ")} (규칙상 ${adv.reduce((a,x)=>a+x.v,0)>0?"유리":"불리"})`,{k:"전투"});
+  const r=doAttack(A.id,0,D.id,{manD:man,noEvade:mode==="noev",aAdv:Math.sign(adv.reduce((a,x)=>a+x.v,0))});
   foeAfter();commit();if(r)atkPopup(r)}
 
 /* side effects (listeners / ACT extensions) run from app.js in a fixed order */
